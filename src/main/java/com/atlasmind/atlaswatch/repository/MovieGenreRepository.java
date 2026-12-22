@@ -23,6 +23,10 @@ public interface MovieGenreRepository extends JpaRepository<MovieGenre, MovieGen
     @Query("SELECT mg FROM MovieGenre mg JOIN FETCH mg.genre JOIN FETCH mg.movie WHERE mg.movie.id IN :movieIds")
     List<MovieGenre> findByMovieIdInWithGenre(@Param("movieIds") Collection<Long> movieIds);
 
+    /** Names only: a whole-catalog read must not build an entity per row. */
+    @Query("SELECT new com.atlasmind.atlaswatch.repository.MovieLabel(mg.movie.id, g.name) FROM MovieGenre mg JOIN mg.genre g WHERE mg.movie.id IN :movieIds")
+    List<MovieLabel> findGenreLabels(@Param("movieIds") Collection<Long> movieIds);
+
     @Query("""
             SELECT DISTINCT mg.movie FROM MovieGenre mg
             WHERE LOWER(mg.genre.name) IN :genreNames

@@ -361,6 +361,12 @@ class PickForMeCatalogBehaviourTest {
                         call.getArgument(2), call.getArgument(3)));
         when(movieGenreRepository.findByMovieIdInWithGenre(anyCollection()))
                 .thenAnswer(call -> linksFor(GENRES, call.getArgument(0)));
+        when(movieGenreRepository.findGenreLabels(anyCollection()))
+                .thenAnswer(call -> linksFor(GENRES, call.getArgument(0)).stream()
+                        .map(link -> new MovieLabel(link.getMovie().getId(), link.getGenre().getName())).toList());
+        when(movieKeywordRepository.findKeywordLabels(anyCollection()))
+                .thenAnswer(call -> linksFor(KEYWORDS, call.getArgument(0)).stream()
+                        .map(link -> new MovieLabel(link.getMovie().getId(), link.getKeyword().getName())).toList());
         when(movieKeywordRepository.findByMovieIdInWithKeyword(anyCollection()))
                 .thenAnswer(call -> linksFor(KEYWORDS, call.getArgument(0)));
     }
