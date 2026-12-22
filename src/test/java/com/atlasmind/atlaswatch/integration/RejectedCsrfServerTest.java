@@ -1,10 +1,13 @@
 package com.atlasmind.atlaswatch.integration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.when;
 
 import com.atlasmind.atlaswatch.config.JwtAuthFilter;
 import com.atlasmind.atlaswatch.config.SecurityConfiguration;
 import com.atlasmind.atlaswatch.controller.AuthController;
+import com.atlasmind.atlaswatch.models.User;
 import com.atlasmind.atlaswatch.service.AuthService;
 import com.atlasmind.atlaswatch.service.JwtService;
 import com.atlasmind.atlaswatch.service.RefreshTokenService;
@@ -12,6 +15,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
@@ -69,6 +73,28 @@ class RejectedCsrfServerTest {
     @ValueSource(strings = {"/auth/refresh", "/api/reviews"})
     void currentCsrfTokenWithoutLoginIsUnauthorizedSoTheFrontendRenews(String path) throws Exception {
         assertEquals(401, post(path, "current"));
+    }
+
+    /** If signed-in requests replaced the token, two changes sent at the same moment would cancel each other. */
+    @Test
+    void signedInRequestsKeepTheSameCsrfToken() throws Exception {
+        User user = new User("alice", "alice@example.com", "encoded");
+        user.setEnable(true);
+        when(jwtService.extractUsername("good")).thenReturn("alice");
+        when(userDetailsService.loadUserByUsername("alice")).thenReturn(user);
+        when(jwtService.isTokenValid("good", user)).thenReturn(true);
+        String cookie = csrfToken();
+
+        HttpResponse<Void> response = HttpClient.newHttpClient().send(
+                HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/auth/logout"))
+                        .header("Cookie", "jwt=good; XSRF-TOKEN=" + cookie)
+                        .header("X-XSRF-TOKEN", maskedCsrfToken)
+                        .POST(HttpRequest.BodyPublishers.noBody()).build(),
+                HttpResponse.BodyHandlers.discarding());
+
+        assertEquals(200, response.statusCode());
+        assertTrue(response.headers().allValues("Set-Cookie").stream().noneMatch(c -> c.startsWith("XSRF-TOKEN")),
+                "the CSRF cookie should not change");
     }
 
     private int post(String path, String csrfHeader) throws Exception {
