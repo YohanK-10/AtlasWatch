@@ -1,5 +1,6 @@
 package com.atlasmind.atlaswatch.config;
 
+import jakarta.servlet.DispatcherType;
 import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -41,6 +42,9 @@ public class SecurityConfiguration {
                         .csrfTokenRepository(csrfTokenRepository())
                 )
                 .authorizeHttpRequests(auth -> auth
+                        // sendError() sends the request through here again as /error, without its login.
+                        // Letting it through keeps the original status, such as 403 for a stale CSRF token.
+                        .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers("/auth/**").permitAll()
                         .requestMatchers("/api/health").permitAll()
                         .requestMatchers("/actuator/health").permitAll()
