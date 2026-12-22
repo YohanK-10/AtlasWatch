@@ -6,6 +6,7 @@ import com.atlasmind.atlaswatch.dto.RegisterUserDto;
 import com.atlasmind.atlaswatch.dto.VerifyUserDto;
 import com.atlasmind.atlaswatch.exceptions.DuplicateResourceException;
 import com.atlasmind.atlaswatch.exceptions.ResourceNotFoundException;
+import com.atlasmind.atlaswatch.exceptions.TooManyCodeAttemptsException;
 import com.atlasmind.atlaswatch.exceptions.VerificationException;
 import com.atlasmind.atlaswatch.exceptions.WeakPasswordException;
 import com.atlasmind.atlaswatch.models.User;
@@ -13,6 +14,7 @@ import com.atlasmind.atlaswatch.repository.UserRepository;
 import com.atlasmind.atlaswatch.util.PasswordValidator;
 import java.nio.ByteBuffer;
 import java.security.SecureRandom;
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
@@ -26,6 +28,11 @@ import org.springframework.stereotype.Service;
 @Service
 @RequiredArgsConstructor
 public class AuthService {
+    // Counted per account across all emailed codes, so asking for a new code
+    // does not buy more guesses.
+    static final int MAX_CODE_ATTEMPTS = 10;
+    static final Duration CODE_ATTEMPT_WINDOW = Duration.ofHours(1);
+
     private final UserRepository userRepository;
     private final EmailService emailService;
     private final PasswordEncoder passwordEncoder;
@@ -92,11 +99,13 @@ public class AuthService {
         if (user.getExpirationTimeOfVerificationCode().isBefore(LocalDateTime.now())) {
             throw new VerificationException("The verification code is expired!!");
         }
+        claimCodeAttempt(user);
         if (user.getVerificationCode().equals(input.getVerificationCode())) {
             user.setEnable(true);
             user.setVerificationCode(null);
             user.setExpirationTimeOfVerificationCode(null);
             userRepository.save(user);
+            userRepository.resetCodeAttempts(user.getId());
         } else {
             throw new VerificationException("Invalid verification code!!");
         }
@@ -142,6 +151,7 @@ public class AuthService {
             throw new VerificationException("The password reset code is expired!!");
         }
 
+        claimCodeAttempt(user);
         if (!user.getPasswordResetCode().equals(input.getResetCode())) {
             throw new VerificationException("Invalid password reset code!!");
         }
@@ -150,6 +160,18 @@ public class AuthService {
         user.setPasswordResetCode(null);
         user.setExpirationTimeOfPasswordResetCode(null);
         userRepository.save(user);
+        userRepository.resetCodeAttempts(user.getId());
+    }
+
+    /** Must run before the code is compared, so a refused guess reveals nothing. */
+    private void claimCodeAttempt(User user) {
+        LocalDateTime now = LocalDateTime.now();
+        int claimed = userRepository.claimCodeAttempt(
+                user.getId(), MAX_CODE_ATTEMPTS, now, now.minus(CODE_ATTEMPT_WINDOW));
+        if (claimed == 0) {
+            throw new TooManyCodeAttemptsException(
+                    "Too many incorrect codes. Please wait an hour before trying again.");
+        }
     }
 
     public void sendVerificationEmail(User user) {

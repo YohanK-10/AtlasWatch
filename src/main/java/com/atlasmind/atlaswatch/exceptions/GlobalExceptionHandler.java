@@ -31,6 +31,11 @@ public class GlobalExceptionHandler {
         return buildResponse(HttpStatus.BAD_REQUEST, ex.getMessage());
     }
 
+    @ExceptionHandler(TooManyCodeAttemptsException.class)
+    public ResponseEntity<ErrorResponse> handleTooManyCodeAttempts(TooManyCodeAttemptsException ex) {
+        return buildResponse(HttpStatus.TOO_MANY_REQUESTS, ex.getMessage());
+    }
+
     @ExceptionHandler(WeakPasswordException.class)
     public ResponseEntity<ErrorResponse> handleWeakPasswordException(WeakPasswordException ex) {
         return buildResponse(HttpStatus.BAD_REQUEST, ex.getMessage());
