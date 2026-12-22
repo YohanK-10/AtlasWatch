@@ -38,7 +38,11 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.AfterAll;
@@ -209,8 +213,10 @@ class FullAppJourneyTest {
     }
 
     @Test
-    void aPasswordResetReplacesTheOldPassword() throws Exception {
-        signedIn("petra");
+    void aPasswordResetReplacesTheOldPasswordAndEndsOldSessions() throws Exception {
+        Browser intruder = signedIn("petra");
+        // Sign-in times are kept in whole seconds, so the reset must fall in a later one.
+        Thread.sleep(1100);
         Browser petra = new Browser();
         assertEquals(200, petra.post("/auth/password-reset/request", "{\"email\":\"petra@example.com\"}").status());
         String code = inbox.get("petra@example.com");
@@ -220,13 +226,17 @@ class FullAppJourneyTest {
 
         assertEquals(200, petra.resetPassword("petra", code, "BrandNew1!").status());
         assertEquals(401, petra.logIn("petra", PASSWORD).status(), "The old password must stop working");
+        assertEquals(401, intruder.get("/api/watchlist").status(), "Old sessions must end");
+        assertEquals(401, intruder.post("/auth/refresh", null).status(), "Old sessions must not renew");
         assertEquals(200, petra.logIn("petra", "BrandNew1!").status());
+        assertEquals(200, petra.get("/api/watchlist").status());
     }
 
     @Test
     void reviewsKeepTheirRatingAndBelongToTheirAuthor() throws Exception {
         Browser author = signedIn("anna");
         Browser stranger = signedIn("boris");
+        author.openFilm(FILM);
         Reply created = author.post("/api/reviews", review(9));
         assertEquals(201, created.status());
         String address = "/api/reviews/" + created.json().get("id").asLong();
@@ -251,6 +261,7 @@ class FullAppJourneyTest {
     void aWatchlistKeepsItsFilmsAndBelongsToItsOwner() throws Exception {
         Browser owner = signedIn("wendy");
         Browser stranger = signedIn("victor");
+        owner.openFilm(FILM);
         assertEquals(201, owner.post("/api/watchlist", "{\"tmdbId\":%d}".formatted(FILM)).status());
 
         JsonNode saved = owner.get("/api/watchlist").json();
@@ -322,6 +333,29 @@ class FullAppJourneyTest {
             assertEquals(200, reply.status(), "Choosing " + mood);
             assertEquals(5, reply.json().size());
         }
+    }
+
+    @Test
+    void changesSentAtTheSameMomentAllSucceed() throws Exception {
+        Browser viewer = signedIn("sam");
+        JsonNode token = viewer.get("/auth/csrf").json();
+        List<Integer> films = List.of(900011, 900012, 900013, 900014);
+        for (int film : films) {
+            TMDB_TITLES.put(film, "Double Bill " + film);
+            viewer.openFilm(film);
+        }
+
+        ExecutorService clicks = Executors.newFixedThreadPool(films.size());
+        try {
+            List<Future<Reply>> replies = clicks.invokeAll(films.stream().<Callable<Reply>>map(film ->
+                    () -> viewer.send("POST", "/api/watchlist", "{\"tmdbId\":%d}".formatted(film), token)).toList());
+            for (Future<Reply> reply : replies) {
+                assertEquals(201, reply.get().status(), reply.get().body());
+            }
+        } finally {
+            clicks.shutdownNow();
+        }
+        assertEquals(films.size(), viewer.get("/api/watchlist").json().size());
     }
 
     @Test
@@ -428,6 +462,11 @@ class FullAppJourneyTest {
             return post("/auth/password-reset/confirm",
                     "{\"email\":\"%s@example.com\",\"resetCode\":\"%s\",\"newPassword\":\"%s\"}"
                             .formatted(name, code, password));
+        }
+
+        /** People save and review from a film's page, and opening it stores the film. */
+        void openFilm(int tmdbId) throws Exception {
+            assertEquals(200, get("/api/movies/" + tmdbId).status());
         }
 
         Reply get(String path) throws Exception {
