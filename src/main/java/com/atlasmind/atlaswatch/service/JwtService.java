@@ -1,5 +1,6 @@
 package com.atlasmind.atlaswatch.service;
 
+import com.atlasmind.atlaswatch.models.User;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.Jwts;
 import java.io.IOException;
@@ -86,7 +87,17 @@ public class JwtService {
 
     public boolean isTokenValid(String token, UserDetails userDetails) throws NoSuchAlgorithmException, InvalidKeySpecException {
         final String userEmail = extractUsername(token);
-        return (userEmail.equals(userDetails.getUsername()) && !isTokenExpired(token));
+        return userEmail.equals(userDetails.getUsername())
+                && !isTokenExpired(token)
+                && !isFromBeforePasswordChange(token, userDetails);
+    }
+
+    private boolean isFromBeforePasswordChange(String token, UserDetails userDetails) throws NoSuchAlgorithmException, InvalidKeySpecException {
+        if (!(userDetails instanceof User user) || user.getPasswordChangedAt() == null) {
+            return false;
+        }
+        Date issuedAt = extractClaim(token, Claims::getIssuedAt);
+        return issuedAt == null || issuedAt.toInstant().isBefore(user.getPasswordChangedAt());
     }
 
     private boolean isTokenExpired(String token) throws NoSuchAlgorithmException, InvalidKeySpecException {

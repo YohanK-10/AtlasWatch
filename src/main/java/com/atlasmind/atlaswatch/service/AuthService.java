@@ -6,18 +6,23 @@ import com.atlasmind.atlaswatch.dto.RegisterUserDto;
 import com.atlasmind.atlaswatch.dto.VerifyUserDto;
 import com.atlasmind.atlaswatch.exceptions.DuplicateResourceException;
 import com.atlasmind.atlaswatch.exceptions.ResourceNotFoundException;
+import com.atlasmind.atlaswatch.exceptions.ServiceUnavailableException;
 import com.atlasmind.atlaswatch.exceptions.TooManyCodeAttemptsException;
 import com.atlasmind.atlaswatch.exceptions.VerificationException;
 import com.atlasmind.atlaswatch.exceptions.WeakPasswordException;
 import com.atlasmind.atlaswatch.models.User;
 import com.atlasmind.atlaswatch.repository.UserRepository;
 import com.atlasmind.atlaswatch.util.PasswordValidator;
+import jakarta.mail.MessagingException;
 import java.nio.ByteBuffer;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.util.Locale;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.mail.MailException;
 import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.DisabledException;
 import org.springframework.security.authentication.BadCredentialsException;
@@ -25,6 +30,7 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class AuthService {
@@ -37,8 +43,10 @@ public class AuthService {
     private final EmailService emailService;
     private final PasswordEncoder passwordEncoder;
     private final AuthenticationManager authenticationManager;
+    private final PasswordChangeService passwordChangeService;
+    private final AttemptLimiter attemptLimiter;
 
-    public User signUp(RegisterUserDto signUpInfo) {
+    public User signUp(RegisterUserDto signUpInfo, String address) {
         if (!PasswordValidator.isStrong(signUpInfo.getPassword())) {
             throw new WeakPasswordException("Password must be at least 8 characters long and contain uppercase, lowercase, number, and symbol.");
         }
@@ -48,54 +56,64 @@ public class AuthService {
         if (optionalUser1.isPresent() && optionalUser2.isPresent()) {
             User userByMail = optionalUser1.get();
             User userByUsername = optionalUser2.get();
-            if (userByMail.equals(userByUsername)) {
+            if (userByMail.getId().equals(userByUsername.getId())) {
                 if (userByMail.isEnabled()) throw new DuplicateResourceException("This email is already registered and verified. Please log in.");
-                return theLogicSendVerificationEmail(userByMail);
+                userByMail.setPassword(passwordEncoder.encode(signUpInfo.getPassword()));
+                return theLogicSendVerificationEmail(userByMail, address);
             } else throw new DuplicateResourceException("Username and email are both taken.");
         } else if (optionalUser1.isPresent()) {
             User userByMail = optionalUser1.get();
             if (userByMail.isEnabled()) throw new DuplicateResourceException("An account with this email already exists!");
             userByMail.setUsername(signUpInfo.getUsername());
             userByMail.setPassword(passwordEncoder.encode(signUpInfo.getPassword()));
-            return theLogicSendVerificationEmail(userByMail);
+            return theLogicSendVerificationEmail(userByMail, address);
         } else if (optionalUser2.isPresent()) {
             throw new DuplicateResourceException("Username is already taken!");
         } else {
             // Hashes the password.
-            User user = new User(signUpInfo.getUsername(), signUpInfo.getEmail(), passwordEncoder.encode(signUpInfo.getPassword()));
-            return theLogicSendVerificationEmail(user); // Returns the saved user object.
+            User user = new User(signUpInfo.getUsername(), signUpInfo.getEmail().toLowerCase(Locale.ROOT), passwordEncoder.encode(signUpInfo.getPassword()));
+            return theLogicSendVerificationEmail(user, address); // Returns the saved user object.
         }
     }
 
-    public User theLogicSendVerificationEmail (User theUser) {
+    private User theLogicSendVerificationEmail(User theUser, String address) {
         theUser.setVerificationCode(generateVerificationCode());
         theUser.setExpirationTimeOfVerificationCode(LocalDateTime.now().plusMinutes(5));
         theUser.setEnable(false); // To check if the user is allowed to log in and access the system. First need to verify, so set to false.
-        sendVerificationEmail(theUser);
+        sendVerificationEmail(theUser, address);
         return userRepository.save(theUser);
     }
 
-    public User authenticate(LoginUserDto loginInfo) {
-        User user = userRepository.findByUsername(loginInfo.getLoginInfo())
-                .or(() -> userRepository.findByEmail(loginInfo.getLoginInfo()))
-                .orElseThrow(() -> new BadCredentialsException("Invalid username/email or password."));
+    public User authenticate(LoginUserDto loginInfo, String address) {
+        Optional<User> found = userRepository.findByUsername(loginInfo.getLoginInfo())
+                .or(() -> userRepository.findByEmail(loginInfo.getLoginInfo()));
+        // The id, so that guessing by username and by email share one limit.
+        String account = found.map(user -> "id-" + user.getId())
+                .orElseGet(() -> "unknown-" + loginInfo.getLoginInfo().toLowerCase(Locale.ROOT));
+        attemptLimiter.claimLogin(account, address);
+
+        User user = found.orElseThrow(() -> new BadCredentialsException("Invalid username/email or password."));
 
         if (!user.isEnabled()) throw new DisabledException("Account is not verified!!");
         authenticationManager.authenticate(new UsernamePasswordAuthenticationToken( // This extends a class which implements Authentication.
                 loginInfo.getLoginInfo(),
                 loginInfo.getPassword()
         ));
+        attemptLimiter.loginSucceeded(account, address);
         return user;
     }
 
     public void verifyUser(VerifyUserDto input) {
-        User user = userRepository.findByEmail(input.getEmail())
+        User user = Optional.ofNullable(input.getEmail()).flatMap(userRepository::findByEmail)
                 .or(() -> userRepository.findByUsername(input.getUsername()))
                 .orElseThrow(() -> new ResourceNotFoundException(
                         "User",
                         input.getEmail() != null ? "email" : "username",
                         input.getEmail() != null ? input.getEmail() : input.getUsername()
                 ));
+        if (user.isEnabled()) {
+            throw new VerificationException("This account is already verified. Please log in.");
+        }
         if (user.getExpirationTimeOfVerificationCode().isBefore(LocalDateTime.now())) {
             throw new VerificationException("The verification code is expired!!");
         }
@@ -112,25 +130,26 @@ public class AuthService {
     }
 
 
-    public void resendVerificationCode(String email) {
+    public void resendVerificationCode(String email, String address) {
         Optional<User> optionalUser = userRepository.findByEmail(email);
         if(optionalUser.isPresent()) {
             User user = optionalUser.get();
             if (user.isEnabled()) throw new VerificationException("The user was already verified!!");
             user.setVerificationCode(generateVerificationCode());
             user.setExpirationTimeOfVerificationCode(LocalDateTime.now().plusMinutes(5));
-            sendVerificationEmail(user);
+            sendVerificationEmail(user, address);
             userRepository.save(user);
         } else {
             throw new ResourceNotFoundException("User", "email", email);
         }
     }
 
-    public void requestPasswordReset(String email) {
+    public void requestPasswordReset(String email, String address) {
+        attemptLimiter.claimEmail(email, address);
         userRepository.findByEmail(email).ifPresent(user -> {
             user.setPasswordResetCode(generateVerificationCode());
             user.setExpirationTimeOfPasswordResetCode(LocalDateTime.now().plusMinutes(10));
-            sendPasswordResetEmail(user);
+            sendPasswordResetEmail(user, email, address);
             userRepository.save(user);
         });
     }
@@ -156,10 +175,9 @@ public class AuthService {
             throw new VerificationException("Invalid password reset code!!");
         }
 
-        user.setPassword(passwordEncoder.encode(input.getNewPassword()));
         user.setPasswordResetCode(null);
         user.setExpirationTimeOfPasswordResetCode(null);
-        userRepository.save(user);
+        passwordChangeService.changePassword(user, passwordEncoder.encode(input.getNewPassword()));
         userRepository.resetCodeAttempts(user.getId());
     }
 
@@ -174,7 +192,8 @@ public class AuthService {
         }
     }
 
-    public void sendVerificationEmail(User user) {
+    private void sendVerificationEmail(User user, String address) {
+        attemptLimiter.claimEmail(user.getEmail(), address);
         String subject = "Account Verification";
         String verificationCode = user.getVerificationCode();
         String htmlMessage = "<!DOCTYPE html>"
@@ -202,14 +221,10 @@ public class AuthService {
                 + "  </div>"
                 + "</body>"
                 + "</html>";
-        try {
-            emailService.sendVerificationEmail(user.getEmail(), subject, htmlMessage);
-        } catch (Exception e) {
-            e.printStackTrace();
-        }
+        deliver(user.getEmail(), subject, htmlMessage, user.getEmail(), address);
     }
 
-    public void sendPasswordResetEmail(User user) {
+    private void sendPasswordResetEmail(User user, String requestedEmail, String address) {
         String subject = "Reset Your Password";
         String resetCode = user.getPasswordResetCode();
         String htmlMessage = "<!DOCTYPE html>"
@@ -237,10 +252,17 @@ public class AuthService {
                 + "  </div>"
                 + "</body>"
                 + "</html>";
+        deliver(user.getEmail(), subject, htmlMessage, requestedEmail, address);
+    }
+
+    /** Fails loudly: a visitor told to check their inbox would wait for a code that never comes. */
+    private void deliver(String recipient, String subject, String html, String claimedFor, String address) {
         try {
-            emailService.sendVerificationEmail(user.getEmail(), subject, htmlMessage);
-        } catch (Exception e) {
-            e.printStackTrace();
+            emailService.sendVerificationEmail(recipient, subject, html);
+        } catch (MailException | MessagingException e) {
+            log.error("Could not send '{}' email: {}", subject, e.getMessage());
+            attemptLimiter.emailFailed(claimedFor, address);
+            throw new ServiceUnavailableException("We couldn't send the email. Please try again in a few minutes.");
         }
     }
 
