@@ -224,6 +224,8 @@ export default function PickForMePage() {
   const skipRestoredAutoLoad = useRef(false);
   const sessionSeenTmdbIds = useRef<number[]>([]);
   const latestRequestId = useRef(0);
+  // One token per visit, so a new visit starts with a different list.
+  const visitToken = useRef<string | undefined>(undefined);
   const deferredSeedMovieInput = useDeferredValue(seedMovieInput);
   const seedTmdbIds = useMemo(() => parseSeedTmdbIds(deferredSeedMovieInput), [deferredSeedMovieInput]);
 
@@ -389,6 +391,7 @@ export default function PickForMePage() {
       starterKeywords,
       seedTmdbIds,
       seedMovieInput,
+      refreshToken: (visitToken.current ??= createRefreshToken()),
       seenTmdbIds: sessionSeenTmdbIds.current,
     });
   }, [deferredSeedMovieInput, isAuthenticated, limit, loadRecommendations, runtimePreference, seedMovieInput, seedTmdbIds, selectedMoods, selectedReleaseEras, sessionStateReady, starterGenres, starterKeywords]);
@@ -409,7 +412,9 @@ export default function PickForMePage() {
     setSeedMovieInput("");
     setLastRefreshToken(undefined);
     sessionSeenTmdbIds.current = [];
+    visitToken.current = createRefreshToken();
     void loadRecommendations({
+      refreshToken: visitToken.current,
       moods: ["any"],
       runtimePreference: "any",
       releaseEras: ["any"],
