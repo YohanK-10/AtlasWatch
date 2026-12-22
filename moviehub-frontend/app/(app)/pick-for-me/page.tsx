@@ -373,6 +373,9 @@ export default function PickForMePage() {
 
   useEffect(() => {
     if (!sessionStateReady) return;
+    // This effect runs again once the deferred seed text catches up. Loading or using up
+    // the restore flag before then would replace a restored shortlist.
+    if (deferredSeedMovieInput !== seedMovieInput) return;
     if (skipRestoredAutoLoad.current) {
       skipRestoredAutoLoad.current = false;
       return;
@@ -388,7 +391,7 @@ export default function PickForMePage() {
       seedMovieInput,
       seenTmdbIds: sessionSeenTmdbIds.current,
     });
-  }, [isAuthenticated, limit, loadRecommendations, runtimePreference, seedMovieInput, seedTmdbIds, selectedMoods, selectedReleaseEras, sessionStateReady, starterGenres, starterKeywords]);
+  }, [deferredSeedMovieInput, isAuthenticated, limit, loadRecommendations, runtimePreference, seedMovieInput, seedTmdbIds, selectedMoods, selectedReleaseEras, sessionStateReady, starterGenres, starterKeywords]);
 
   useEffect(() => {
     if (!feedback) return;
