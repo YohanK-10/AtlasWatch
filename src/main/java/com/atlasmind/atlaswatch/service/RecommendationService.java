@@ -622,18 +622,24 @@ public class RecommendationService {
                 .filter(movie -> !context.watchedMovieIds().contains(movie.getId()))
                 .filter(movie -> !context.suppressedMovieIds().contains(movie.getId()))
                 .toList();
-        Map<Long, MovieSignalFeatures> signals = recommendationScorer.hasMoodIntent(moods)
-                ? buildSignalFeaturesByMovieId(usableMovies.stream().map(Movie::getId).toList())
+        List<Long> usableMovieIds = usableMovies.stream().map(Movie::getId).toList();
+        boolean needsLabels = recommendationScorer.hasMoodIntent(moods) && !usableMovieIds.isEmpty();
+        Map<Long, List<String>> genresByMovieId = needsLabels
+                ? namesByMovieId(movieGenreRepository.findGenreLabels(usableMovieIds))
+                : Map.of();
+        Map<Long, List<String>> keywordsByMovieId = needsLabels
+                ? namesByMovieId(movieKeywordRepository.findKeywordLabels(usableMovieIds))
                 : Map.of();
         List<CatalogRecommendation> unranked = usableMovies.stream()
                 .map(movie -> {
-                    MovieSignalFeatures features = signals.getOrDefault(movie.getId(), MovieSignalFeatures.EMPTY);
+                    List<String> genres = genresByMovieId.getOrDefault(movie.getId(), List.of());
                     double moodMatch = recommendationScorer.moodMatchScore(
-                            moods, features.genres(), features.keywords(), movie.getOverview()
+                            moods,
+                            genres,
+                            keywordsByMovieId.getOrDefault(movie.getId(), List.of()),
+                            movie.getOverview()
                     );
-                    return new CatalogRecommendation(
-                            movie, features.genres(), 0.0, moodMatch, false, null, List.of()
-                    );
+                    return new CatalogRecommendation(movie, genres, 0.0, moodMatch, false, null, List.of());
                 })
                 .toList();
 
@@ -650,6 +656,13 @@ public class RecommendationService {
                 ineligibleMovieIds,
                 findClosestMatches(eligible, moods, runtimePreference, limit)
         );
+    }
+
+    private Map<Long, List<String>> namesByMovieId(List<MovieLabel> labels) {
+        return labels.stream().collect(Collectors.groupingBy(
+                MovieLabel::movieId,
+                Collectors.mapping(MovieLabel::name, Collectors.toList())
+        ));
     }
 
     /**
