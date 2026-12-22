@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 public enum SoloMood {
@@ -40,6 +41,7 @@ public enum SoloMood {
             Set.of("based on true story", "overcoming adversity", "underdog", "achievement", "civil rights", "perseverance", "inspirational"));
 
     private static final Map<String, SoloMood> LOOKUP = new HashMap<>();
+    private static final Pattern NON_WORD_CHARACTERS = Pattern.compile("[^\\p{L}\\p{N}]+");
 
     static {
         for (SoloMood mood : values()) {
@@ -116,7 +118,14 @@ public enum SoloMood {
     }
 
     private boolean hasSemanticEvidence(List<String> keywords, String overview) {
-        return !matchingSemanticCues(keywords, overview).isEmpty();
+        // Runs for every film in the catalog on each mood request, so it
+        // normalizes the text once and stops at the first cue found.
+        StringBuilder text = new StringBuilder(" ").append(normalizeEvidence(overview)).append(' ');
+        if (keywords != null) {
+            keywords.forEach(keyword -> text.append("| ").append(normalizeEvidence(keyword)).append(' '));
+        }
+        String evidence = text.toString();
+        return semanticCues.stream().anyMatch(cue -> evidence.contains(" " + cue + " "));
     }
 
     private static boolean containsPhrase(String value, String phrase) {
@@ -130,10 +139,7 @@ public enum SoloMood {
         if (value == null) {
             return "";
         }
-        return value.toLowerCase(Locale.ROOT)
-                .replaceAll("[^\\p{L}\\p{N}]+", " ")
-                .trim()
-                .replaceAll("\\s+", " ");
+        return NON_WORD_CHARACTERS.matcher(value.toLowerCase(Locale.ROOT)).replaceAll(" ").trim();
     }
 
     public static Set<SoloMood> from(List<String> values, String fallbackValue) {
