@@ -19,6 +19,10 @@ public interface MovieKeywordRepository extends JpaRepository<MovieKeyword, Movi
     @Query("SELECT mk FROM MovieKeyword mk JOIN FETCH mk.keyword JOIN FETCH mk.movie WHERE mk.movie.id IN :movieIds")
     List<MovieKeyword> findByMovieIdInWithKeyword(@Param("movieIds") Collection<Long> movieIds);
 
+    /** Names only: a whole-catalog read must not build an entity per row. */
+    @Query("SELECT new com.atlasmind.atlaswatch.repository.MovieLabel(mk.movie.id, k.name) FROM MovieKeyword mk JOIN mk.keyword k WHERE mk.movie.id IN :movieIds")
+    List<MovieLabel> findKeywordLabels(@Param("movieIds") Collection<Long> movieIds);
+
     @Modifying
     @Transactional
     void deleteByMovieId(Long movieId);
