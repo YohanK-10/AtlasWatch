@@ -14,7 +14,11 @@
 		request_body {
 			max_size 1MB
 		}
-		reverse_proxy backend:8080
+		reverse_proxy backend:8080 {
+			# Visitors can fake this header, and Spring trusts it over the
+			# X-Forwarded-For that Caddy sets. The login limit needs the real address.
+			header_up -Forwarded
+		}
 	}
 
 	handle {
