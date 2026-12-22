@@ -19,12 +19,14 @@ It is a personal full-stack project built with Spring Boot, Next.js, PostgreSQL 
 | Pick for Me on 240 saved test sessions, using a fixed catalog of 793 films | Empty lists fell from 30% to 0%. Lists with all five films rose from 37% to 85% | Whether people like the suggestions. Nobody has rated them yet |
 | The collaborative model on 6,034 MovieLens users ([report](docs/evaluation/collaborative-filtering-results.md)) | The hidden film was in the top 10 for 8.6% of users, against 5.5% for an item-KNN baseline | How good the whole recommender is. This was measured on MovieLens, not in AtlasWatch, and nothing yet shows that the model improves the app's suggestions |
 | 100 password-reset guesses sent at once to a real PostgreSQL database | Exactly 10 were allowed, as designed | How the app behaves under heavy traffic |
+| Breaking 26 important behaviours on purpose, such as letting login accept any password | The backend tests noticed 7 at first, and notice all 26 now | That every fault would be caught. The new tests were written knowing these 26. The first count ran the full suite; the second ran the relevant tests for each fault |
 
 ### Known limits
 
 - Moods are matched by keywords in a film's description, not by meaning, so some matches are wrong.
 - The collaborative model is one signal of several. It knows none of the 371 films from the 2020s in the test catalog, so it has no effect for someone who has rated only recent films. It also doesn't learn from AtlasWatch users.
 - The app depends on TMDB for trending films, search and films it hasn't stored yet.
+- The website has no automated tests of its own. The tests cover the backend.
 - It has not been tested with many users at once.
 
 ## Architecture
@@ -251,8 +253,9 @@ mvn test
 ```
 
 The suite covers controllers, services, recommendation rules, Redis serialization,
-TMDB failures, validation and CSRF. Some database tests need Docker and are
-skipped without it. The 800-session catalog evaluation is opt-in.
+TMDB failures, validation and CSRF. A full-app test starts the real server with
+PostgreSQL and Redis and follows 11 user journeys. It and some database tests
+need Docker and are skipped without it. The 800-session catalog evaluation is opt-in.
 
 The session-intent baseline uses the real local catalog without reading or
 changing user, cache, or impression state:
