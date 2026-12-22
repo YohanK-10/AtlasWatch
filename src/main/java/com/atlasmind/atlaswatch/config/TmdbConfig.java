@@ -21,7 +21,7 @@ public class TmdbConfig {
     public RestClient tmdbRestClient() {
         // 1. Configure timeouts — how long to wait before giving up
         ClientHttpRequestFactorySettings settings = ClientHttpRequestFactorySettings.defaults().
-                withConnectTimeout(Duration.ofSeconds(5)).withReadTimeout(Duration.ofSeconds(10));
+                withConnectTimeout(Duration.ofSeconds(2)).withReadTimeout(Duration.ofSeconds(4));
 
         // 2. Use the new Builder to create the factory
         ClientHttpRequestFactory factory = ClientHttpRequestFactoryBuilder.detect().build(settings);

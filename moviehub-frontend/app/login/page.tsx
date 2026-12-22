@@ -18,6 +18,10 @@ function getLoginErrorMessage(error: unknown) {
         if (error.status === 403) {
             return "Your account is not verified yet. Check your email for the verification code and try again.";
         }
+
+        if (error.status === 429) {
+            return error.message;
+        }
     }
 
     return "We couldn't log you in right now. Please try again.";

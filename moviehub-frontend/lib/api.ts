@@ -186,9 +186,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       headers,
     });
 
-    // Spring Security rotates the CSRF token after a successful login. The
-    // client may still have the pre-login token cached, so retry a rejected
-    // mutation once with a freshly issued token. A genuine authorization
+    // The cached CSRF token can stop matching its cookie, for example when the
+    // cookie was cleared, so retry a rejected mutation once with a freshly
+    // issued token. A genuine authorization
     // failure remains a 403 after this single retry.
     if (response.status === 403 && isMutation(init)) {
       response = await fetch(`${API_BASE}${path}`, {

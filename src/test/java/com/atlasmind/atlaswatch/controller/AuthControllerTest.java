@@ -27,6 +27,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -52,9 +54,9 @@ class AuthControllerTest {
         user.setUsername("alice");
         user.setEmail("alice@example.com");
         user.setPassword("encoded-password");
-        when(authService.signUp(dto)).thenReturn(user);
+        when(authService.signUp(eq(dto), any())).thenReturn(user);
 
-        ResponseEntity<UserResponseDto> response = authController.register(dto);
+        ResponseEntity<UserResponseDto> response = authController.register(dto, mock(HttpServletRequest.class));
 
         assertEquals(HttpStatus.CREATED, response.getStatusCode());
         assertNotNull(response.getBody());
@@ -93,7 +95,7 @@ class AuthControllerTest {
         );
 
         when(request.isSecure()).thenReturn(false);
-        when(authService.authenticate(dto)).thenReturn(user);
+        when(authService.authenticate(eq(dto), any())).thenReturn(user);
         when(jwtService.generateToken(user)).thenReturn("jwt-token");
         when(refreshTokenService.createRefreshToken(user)).thenReturn(refreshToken);
 
