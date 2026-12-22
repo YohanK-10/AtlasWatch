@@ -105,12 +105,16 @@ class PickForMeCatalogBehaviourTest {
 
     @BeforeEach
     void createService() {
+        recommendationService = serviceUsing(collaborativeSimilarityService);
+    }
+
+    private RecommendationService serviceUsing(CollaborativeSimilarityService ratingsModel) {
         RecommendationScoringProperties properties = new RecommendationScoringProperties();
         RecommendationScorer scorer = new RecommendationScorer(properties);
         ReviewRepository reviewRepository = stub(ReviewRepository.class);
         when(reviewRepository.findByUserIdWithDetails(any())).thenAnswer(call -> List.copyOf(reviews));
 
-        recommendationService = new RecommendationService(
+        return new RecommendationService(
                 stub(WatchlistRepository.class),
                 reviewRepository,
                 movieGenreRepository,
@@ -125,7 +129,7 @@ class PickForMeCatalogBehaviourTest {
                         movieGenreRepository, movieKeywordRepository, movieRepository, scorer,
                         new ContentSimilarityService()
                 ),
-                collaborativeSimilarityService,
+                ratingsModel,
                 new NoOpCacheManager(),
                 new SimpleMeterRegistry()
         );
@@ -223,11 +227,72 @@ class PickForMeCatalogBehaviourTest {
     }
 
     @Test
+    void eachMainSourceOffersAtLeastThreeTimesTheFilmsTheListShows() {
+        for (String rotation : ROTATIONS) {
+            Map<String, RecommendationEvaluationRun.ChannelStats> sources = recommendationService
+                    .evaluateRecommendations(request(List.of("any"), "any", "any", rotation), VISITOR).channelStats();
+            for (String source : List.of("popular", "high-rated")) {
+                int offered = sources.get(source).uniqueAdded();
+                assertTrue(offered >= 3 * LIMIT, source + " offered only " + offered + " films to choose from");
+            }
+        }
+    }
+
+    /**
+     * Only for answers where this holds today. Some moods, such as comforting and
+     * eerie, start with the same five films on every fresh visit.
+     */
+    @Test
+    void aNewMixCanChangeTheListEvenWhenNothingWasMarkedAsSeen() {
+        for (String mood : List.of("any", "funny", "tense")) {
+            Set<List<Long>> lists = new HashSet<>();
+            for (String rotation : ROTATIONS) {
+                lists.add(ids(pick(List.of(mood), "any", "any", rotation)));
+            }
+            assertTrue(lists.size() > 1, mood + " gave the same list for every mix");
+        }
+    }
+
+    /**
+     * Proves the trained ratings model is connected, not that it improves the picks.
+     * It uses dramas because the model knows few recent films, and someone who has
+     * rated only films it doesn't know gets no influence from it.
+     */
+    @Test
+    void theTrainedRatingsModelInfluencesTheListOfSomeoneWithRatings() throws Exception {
+        User user = new User("viewer", "viewer@example.com", "unused");
+        user.setId(1L);
+        reviewPopularFilms(user, 10, inGenres(List.of("drama")));
+        CollaborativeSimilarityService disabled = new CollaborativeSimilarityService(
+                new ObjectMapper(), new ClassPathResource("models/movielens-latent-factors.json.gz"), false);
+        disabled.loadModel();
+        RecommendationService withoutModel = serviceUsing(disabled);
+
+        long changed = Arrays.stream(SoloMood.values()).filter(mood -> {
+            RecommendationRequestDto request = request(List.of(requestName(mood)), "any", "any", "mix-a");
+            return !tmdbIds(recommendationService.getRecommendations(user, request))
+                    .equals(tmdbIds(withoutModel.getRecommendations(user, request)));
+        }).count();
+        assertTrue(changed > 0, "Turning the ratings model off changed nothing for any mood");
+    }
+
+    @Test
     void filmsTheUserReviewedAreNeverRecommended() {
         User user = new User("viewer", "viewer@example.com", "unused");
         user.setId(1L);
+        Set<Integer> reviewed = reviewPopularFilms(user, 30, movie -> true);
+
+        for (SoloMood mood : SoloMood.values()) {
+            List<RecommendationResponseDto> picks = recommendationService.getRecommendations(
+                    user, request(List.of(requestName(mood)), "any", "any", "mix-a"));
+            assertEquals(LIMIT, picks.size(), mood.name());
+            assertTrue(picks.stream().noneMatch(pick -> reviewed.contains(pick.getTmdbId())), mood.name());
+        }
+    }
+
+    private Set<Integer> reviewPopularFilms(User user, int count, Predicate<Movie> chosen) {
         Set<Integer> reviewed = new HashSet<>();
-        usableMovies().sorted(BY_POPULARITY).limit(30).forEach(movie -> {
+        usableMovies().filter(chosen).sorted(BY_POPULARITY).limit(count).forEach(movie -> {
             Review review = new Review();
             review.setUser(user);
             review.setMovie(movie);
@@ -236,13 +301,11 @@ class PickForMeCatalogBehaviourTest {
             reviews.add(review);
             reviewed.add(movie.getTmdbId());
         });
+        return reviewed;
+    }
 
-        for (SoloMood mood : SoloMood.values()) {
-            List<RecommendationResponseDto> picks = recommendationService.getRecommendations(
-                    user, request(List.of(requestName(mood)), "any", "any", "mix-a"));
-            assertEquals(LIMIT, picks.size(), mood.name());
-            assertTrue(picks.stream().noneMatch(pick -> reviewed.contains(pick.getTmdbId())), mood.name());
-        }
+    private List<Integer> tmdbIds(List<RecommendationResponseDto> picks) {
+        return picks.stream().map(RecommendationResponseDto::getTmdbId).toList();
     }
 
     private List<RecommendationEvaluationRun.Item> pick(List<String> moods, String runtime, String era, String rotation) {
