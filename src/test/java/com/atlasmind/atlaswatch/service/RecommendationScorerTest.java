@@ -35,7 +35,7 @@ class RecommendationScorerTest {
         );
         double partialSemanticMatch = recommendationScorer.moodMatchScore(
                 moods,
-                List.of("Action", "Crime", "Thriller"),
+                List.of("Action", "Crime", "Drama", "Thriller"),
                 List.of("murder", "loss of father"),
                 null
         );

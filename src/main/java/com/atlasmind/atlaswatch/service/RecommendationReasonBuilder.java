@@ -137,7 +137,7 @@ public class RecommendationReasonBuilder {
                 .toList();
 
         if (!semanticCues.isEmpty()) {
-            reasons.add("It has direct " + humanizeLabels(moodLabels) + " story signals such as "
+            reasons.add("It matches " + humanizeLabels(moodLabels) + " by keyword: "
                     + humanizeLabels(semanticCues) + ".");
             return;
         }
