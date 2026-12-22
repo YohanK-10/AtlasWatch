@@ -1,26 +1,30 @@
 # AtlasWatch
 
-AtlasWatch is a full-stack movie discovery, tracking, and recommendation platform built with Spring Boot and Next.js. It combines TMDB catalog ingestion with a local PostgreSQL search index, explainable hybrid ranking, account-based reviews, and personal watchlists.
+AtlasWatch helps you choose a film. Tell it your mood, how much time you have and which era you like, and it suggests five films with a reason for each. You can also search for films, review them and keep a watchlist.
 
-Its recommender combines explicit session constraints, review/watchlist taste, semantic content similarity, confidence-adjusted catalog quality, and a compact offline-trained collaborative model. Recommendation changes are checked with deterministic regression tests and chronological MovieLens evaluation; a versioned human-intent rubric is ready for blind labeling rather than being replaced by screenshots.
+It is a personal full-stack project built with Spring Boot, Next.js, PostgreSQL and Redis. It is not online yet.
 
-The MVP keeps browsing public, while account-only actions such as watchlist updates and review submission require authentication.
+## What it does
 
-## MVP features
+- **Pick for Me:** suggests films from your mood, running time and era. It works without an account.
+- **Personal recommendations:** signed-in users also get suggestions shaped by their reviews and watchlist.
+- **Browsing:** trending films, search and film pages, using data from TMDB.
+- **Reviews and watchlist:** save films as planned or watched, and rate them. These need an account.
+- **Accounts:** sign-up with an emailed code, sign-in, sign-out and password reset.
 
-- public movie browsing, search, and detail pages
-- email-based sign up and account verification
-- login, logout, refresh-token session handling
-- forgot-password flow with emailed reset codes
-- review creation for authenticated users
-- watchlist management with `PLAN_TO_WATCH` and `WATCHED`
-- **personalised movie recommendations** - ranked from seven retrieval channels using semantic mood, runtime/era intent, review/watchlist taste, Bayesian quality, content similarity, 64-factor collaborative retrieval, and diversity calibration
-- cold-start recommendations for unauthenticated or new users (no history required)
-- PostgreSQL persistence for core app data
-- Redis-backed caching for trending and recommendation flows
-- Docker Compose setup for local full-stack runs
-- CSRF-protected cookie authentication with refresh-token rotation
-- Resilience4j retry and circuit-breaker protection for TMDB calls
+## How well it works
+
+| Measured | Result | What it doesn't show |
+|---|---|---|
+| Pick for Me on 240 saved test sessions, using a fixed catalog of 793 films | Empty lists fell from 30% to 0%. Lists with all five films rose from 37% to 90% | Whether people like the suggestions. Nobody has rated them yet |
+| The collaborative model on 6,034 MovieLens users ([report](docs/evaluation/collaborative-filtering-results.md)) | The hidden film was in the top 10 for 8.6% of users, against 5.5% for an item-KNN baseline | How good the whole recommender is. The model is one signal of several, and it doesn't learn from AtlasWatch users |
+| 100 password-reset guesses sent at once to a real PostgreSQL database | Exactly 10 were allowed, as designed | How the app behaves under heavy traffic |
+
+### Known limits
+
+- Moods are matched by keywords in a film's description, not by meaning, so some matches are wrong.
+- The app depends on TMDB for trending films, search and films it hasn't stored yet.
+- It has not been tested with many users at once.
 
 ## Architecture
 
@@ -33,7 +37,7 @@ AtlasWatch has four main moving parts:
 
 ### Domain model
 
-Your UML/domain model is included below because it gives the clearest overview of how the backend entities relate to each other.
+This diagram shows how the main backend entities relate to each other.
 
 <img src="docs/assets/atlas_domain.png" alt="AtlasWatch domain model" width="1100" />
 
@@ -89,7 +93,7 @@ atlaswatch/
 - [`CHANGELOG.md`](CHANGELOG.md) records changes, bug investigations, root causes, and verification.
 - [`DECISIONS.md`](DECISIONS.md) explains important engineering choices and trade-offs.
 - [`FLOW.md`](FLOW.md) traces the system's request, authentication, persistence, and startup flows.
-- [`AGENTS.md`](AGENTS.md) requires future contributors and coding agents to keep those documents current.
+- [`AGENTS.md`](AGENTS.md) sets the working rules for contributors and coding agents.
 
 ## Environment configuration
 
@@ -109,7 +113,8 @@ Key variables:
 | `PUBLIC_KEY_PATH`, `PRIVATE_KEY_PATH` | Compose mounts root PEM files | defaults to root PEM files |
 | `TMDB_API_TOKEN` | TMDB bearer token | same |
 | `MAIL_HOST`, `EMAIL`, `EMAIL_PASSWORD` | SMTP credentials | same |
-| `CLIENT_ID`, `CLIENT_SECRET` | Google OAuth2 credentials | same |
+| `MAIL_FROM` | not passed on; set it for the public setup below | sender address; defaults to `EMAIL` |
+| `CLIENT_ID`, `CLIENT_SECRET` | any value: Google sign-in is not implemented, but the backend needs them to start | same |
 | `ATLASWATCH_ALLOWED_ORIGIN_PATTERNS` | frontend origin(s), comma-separated | local wildcard defaults |
 
 See `.env.example` for generation instructions for `PUBLIC_KEY` / `PRIVATE_KEY`.
@@ -122,7 +127,7 @@ NEXT_PUBLIC_API_URL=http://localhost:8080
 
 ## Database migrations
 
-AtlasWatch now uses Flyway for schema management. The baseline migration lives at:
+AtlasWatch uses Flyway for schema management. The baseline migration lives at:
 
 - `src/main/resources/db/migration/V1__initial_schema.sql`
 
@@ -149,7 +154,7 @@ If you want the cleanest verification path, create a fresh Postgres database and
 
 ### Option 1: Docker Compose
 
-This is the easiest way to run the full MVP locally.
+This is the easiest way to run everything locally.
 
 1. Copy `.env.example` to `.env` and fill in real values.
 2. From the repository root, run:
@@ -203,9 +208,25 @@ npm run dev
 
 The frontend runs on [http://localhost:3000](http://localhost:3000).
 
+## Putting it online
+
+`docker-compose.prod.yml` turns the local setup into a public one for a single Linux server with Docker and about 4 GB of memory. Only Caddy is reachable from outside. It gets the HTTPS certificate and serves the site and the API on one hostname, which the login cookies need.
+
+1. Point your domain at the server and open ports 80 and 443.
+2. Clone the repository on the server. Create the two JWT key files with the commands in `.env.example`.
+3. Copy `deploy/env.example` to `deploy/.env` and fill it in.
+4. Start it:
+
+```bash
+docker compose --env-file deploy/.env -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+```
+
+5. Follow the [deployment checklist](docs/operations/deployment-verification.md).
+6. Run `deploy/backup.sh` daily with cron, and copy the backups off the server. The script explains how to restore one.
+
 ## Verification flows
 
-For the current MVP, the important end-to-end flows are:
+The important end-to-end flows are:
 
 - browse homepage and search without logging in
 - register, receive verification code, and verify account
@@ -228,11 +249,9 @@ Full backend suite:
 mvn test
 ```
 
-The suite covers controllers, service behavior, recommendation scoring and
-evaluation, Redis serialization, TMDB resilience, validation, and CSRF
-enforcement. One infrastructure-bound application-context smoke test is
-explicitly skipped. The 800-session catalog evaluator is also opt-in; the
-remaining tests must pass with zero failures.
+The suite covers controllers, services, recommendation rules, Redis serialization,
+TMDB failures, validation and CSRF. Some database tests need Docker and are
+skipped without it. The 800-session catalog evaluation is opt-in.
 
 The session-intent baseline uses the real local catalog without reading or
 changing user, cache, or impression state:
@@ -292,9 +311,9 @@ npm run build
 
 ### Recommendations
 
-- `POST /api/recommendations` — personalised ranked list for an authenticated user
+- `POST /api/recommendations` — ranked list for a signed-in user
 - `GET /api/recommendations/cold-start` — genre/mood-based list requiring no login or history
-- `POST /api/recommendations/solo` — single-pick endpoint (deprecated, kept for compatibility)
+- `POST /api/recommendations/solo` — a shortlist for signed-in users, not used by the current site
 
 ### Watchlist
 
@@ -315,6 +334,8 @@ npm run build
 - [Deployment verification](docs/operations/deployment-verification.md)
 - [Search performance notes](docs/performance/search-performance.md)
 
-## MVP status
+## Credits
 
-AtlasWatch is an application-ready local MVP: the browse-search-track-review-recommend loop is implemented, authentication mutations are CSRF protected, sessions support refresh-token rotation, and automated backend/frontend checks are available in CI. A public hosted deployment and production traffic measurements are intentionally not claimed in this repository yet.
+Film data and images come from [TMDB](https://www.themoviedb.org). This product uses the TMDB API but is not endorsed or certified by TMDB.
+
+The collaborative model is trained on MovieLens data from GroupLens. See the [MovieLens notice](src/main/resources/models/MOVIELENS_NOTICE.md).
