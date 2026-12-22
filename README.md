@@ -16,7 +16,7 @@ It is a personal full-stack project built with Spring Boot, Next.js, PostgreSQL 
 
 | Measured | Result | What it doesn't show |
 |---|---|---|
-| Pick for Me on 240 saved test sessions, using a fixed catalog of 793 films | Empty lists fell from 30% to 0%. Lists with all five films rose from 37% to 90% | Whether people like the suggestions. Nobody has rated them yet |
+| Pick for Me on 240 saved test sessions, using a fixed catalog of 793 films | Empty lists fell from 30% to 0%. Lists with all five films rose from 37% to 85% | Whether people like the suggestions. Nobody has rated them yet |
 | The collaborative model on 6,034 MovieLens users ([report](docs/evaluation/collaborative-filtering-results.md)) | The hidden film was in the top 10 for 8.6% of users, against 5.5% for an item-KNN baseline | How good the whole recommender is. The model is one signal of several, and it doesn't learn from AtlasWatch users |
 | 100 password-reset guesses sent at once to a real PostgreSQL database | Exactly 10 were allowed, as designed | How the app behaves under heavy traffic |
 
