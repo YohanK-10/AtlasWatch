@@ -33,6 +33,10 @@ public class EmailConfiguration {
         properties.put("mail.smtp.auth", "true");
         properties.put("mail.smtp.starttls.enable", "true");
         properties.put("mail.debug", "false");
+        // Without these, a mail server that does not answer keeps the visitor waiting forever.
+        properties.put("mail.smtp.connectiontimeout", "5000");
+        properties.put("mail.smtp.timeout", "5000");
+        properties.put("mail.smtp.writetimeout", "5000");
         return javaMailSender;
     }
 }

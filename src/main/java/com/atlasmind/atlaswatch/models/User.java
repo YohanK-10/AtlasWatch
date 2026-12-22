@@ -9,6 +9,7 @@ import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetails;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.Collection;
 import java.util.Collections;
@@ -41,6 +42,8 @@ public class User implements UserDetails {
     private String passwordResetCode;
     @Column(name = "expirationTimeOfPasswordResetCode")
     private LocalDateTime expirationTimeOfPasswordResetCode;
+    /** Access tokens issued before this moment no longer count. Null if the password was never reset. */
+    private Instant passwordChangedAt;
     private Boolean enable;
     private Boolean locked; //TODO: CHECK THIS!!
 

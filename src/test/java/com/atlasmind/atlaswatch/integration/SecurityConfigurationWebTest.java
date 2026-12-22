@@ -72,7 +72,7 @@ class SecurityConfigurationWebTest {
         user.setId(1L);
         user.setEmail("alice@example.com");
         user.setUsername("alice");
-        when(authService.signUp(any())).thenReturn(user);
+        when(authService.signUp(any(), any())).thenReturn(user);
 
         mockMvc.perform(post("/auth/register")
                         .with(csrf())

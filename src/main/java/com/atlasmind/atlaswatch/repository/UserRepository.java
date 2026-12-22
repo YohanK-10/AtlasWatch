@@ -1,9 +1,11 @@
 package com.atlasmind.atlaswatch.repository;
 
+import jakarta.persistence.LockModeType;
 import com.atlasmind.atlaswatch.models.User;
 import java.util.Optional;
 import java.time.LocalDateTime;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -15,8 +17,19 @@ import org.springframework.transaction.annotation.Transactional;
 @Repository
 public interface UserRepository extends JpaRepository<User, Long> {
     Optional<User> findByUsername(String username); // Find user given username.
-    Optional<User> findByEmail(String email);// Find user given email address.
+    /**
+     * Ignores capital letters, because people type them inconsistently. Older accounts may
+     * differ only in capitals, so an exact match wins.
+     */
+    @Query("SELECT u FROM User u WHERE lower(u.email) = lower(:email) "
+            + "ORDER BY CASE WHEN u.email = :email THEN 0 ELSE 1 END, u.id LIMIT 1")
+    Optional<User> findByEmail(@Param("email") String email);
     Optional<User> findByVerificationCode(String verificationCode); // Check if the given verification code is correct.
+
+    /** Waits for a password change on this account to finish, and holds off the next one. */
+    @Lock(LockModeType.PESSIMISTIC_READ)
+    @Query("SELECT u FROM User u WHERE u.id = :id")
+    Optional<User> findByIdHoldingOffPasswordChange(@Param("id") Long id);
 
     /**
      * Uses up one guess at an emailed code. Returns 1 if the guess may proceed, or 0
