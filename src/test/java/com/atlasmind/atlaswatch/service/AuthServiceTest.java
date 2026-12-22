@@ -3,6 +3,8 @@ package com.atlasmind.atlaswatch.service;
 import com.atlasmind.atlaswatch.dto.LoginUserDto;
 import com.atlasmind.atlaswatch.dto.PasswordResetConfirmDto;
 import com.atlasmind.atlaswatch.dto.RegisterUserDto;
+import com.atlasmind.atlaswatch.dto.VerifyUserDto;
+import com.atlasmind.atlaswatch.exceptions.TooManyCodeAttemptsException;
 import com.atlasmind.atlaswatch.exceptions.VerificationException;
 import com.atlasmind.atlaswatch.exceptions.WeakPasswordException;
 import com.atlasmind.atlaswatch.models.User;
@@ -96,9 +98,38 @@ class AuthServiceTest {
         user.setPasswordResetCode("123456");
         user.setExpirationTimeOfPasswordResetCode(java.time.LocalDateTime.now().plusMinutes(5));
         when(userRepository.findByEmail("user@example.com")).thenReturn(Optional.of(user));
+        when(userRepository.claimCodeAttempt(eq(1L), anyInt(), any(), any())).thenReturn(1);
 
         assertThrows(VerificationException.class, () -> authService.resetPassword(
                 new PasswordResetConfirmDto("user@example.com", "999999", "StrongPass1!")));
+        verify(userRepository, never()).resetCodeAttempts(any());
+    }
+
+    @Test
+    void resetPasswordRefusesEvenTheCorrectCodeOnceGuessesAreUsedUp() {
+        User user = TestFixtures.user(1L, "alice", "user@example.com");
+        user.setPasswordResetCode("123456");
+        user.setExpirationTimeOfPasswordResetCode(java.time.LocalDateTime.now().plusMinutes(5));
+        when(userRepository.findByEmail("user@example.com")).thenReturn(Optional.of(user));
+        when(userRepository.claimCodeAttempt(eq(1L), anyInt(), any(), any())).thenReturn(0);
+
+        assertThrows(TooManyCodeAttemptsException.class, () -> authService.resetPassword(
+                new PasswordResetConfirmDto("user@example.com", "123456", "StrongPass1!")));
+        verify(userRepository, never()).save(any());
+    }
+
+    @Test
+    void verifyUserRefusesEvenTheCorrectCodeOnceGuessesAreUsedUp() {
+        User user = TestFixtures.user(1L, "alice", "user@example.com");
+        user.setEnable(false);
+        user.setVerificationCode("123456");
+        user.setExpirationTimeOfVerificationCode(java.time.LocalDateTime.now().plusMinutes(5));
+        when(userRepository.findByEmail("user@example.com")).thenReturn(Optional.of(user));
+        when(userRepository.claimCodeAttempt(eq(1L), anyInt(), any(), any())).thenReturn(0);
+
+        assertThrows(TooManyCodeAttemptsException.class, () -> authService.verifyUser(
+                new VerifyUserDto("user@example.com", null, "123456")));
+        assertFalse(user.isEnabled());
     }
 }
 
