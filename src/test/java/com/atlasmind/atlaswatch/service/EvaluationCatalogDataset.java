@@ -28,11 +28,11 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /** Stable, versioned input for recommendation evaluation. */
-final class EvaluationCatalogDataset {
+public final class EvaluationCatalogDataset {
 
     static final double MINIMUM_RATING = 5.5;
     static final String VERSION = "session-intent-catalog-v1";
-    static final Path RESOURCE_PATH = Path.of(
+    public static final Path RESOURCE_PATH = Path.of(
             "src/test/resources/evaluation/catalog/session-intent-catalog-v1.json");
     private static final LocalDateTime FIXED_CACHE_TIME = LocalDateTime.of(2000, 1, 1, 0, 0);
 
@@ -82,7 +82,7 @@ final class EvaluationCatalogDataset {
         return new Dataset(VERSION, entries.size(), fingerprint(unsigned), entries);
     }
 
-    static Dataset read(ObjectMapper objectMapper, Path path) throws IOException {
+    public static Dataset read(ObjectMapper objectMapper, Path path) throws IOException {
         Dataset dataset = objectMapper.readValue(path.toFile(), Dataset.class);
         validate(dataset);
         return dataset;
@@ -94,7 +94,7 @@ final class EvaluationCatalogDataset {
         objectMapper.writerWithDefaultPrettyPrinter().writeValue(path.toFile(), dataset);
     }
 
-    static void seed(
+    public static void seed(
             Dataset dataset,
             MovieRepository movieRepository,
             GenreRepository genreRepository,
@@ -207,8 +207,8 @@ final class EvaluationCatalogDataset {
         target.append(text.length()).append(':').append(text).append(';');
     }
 
-    record Dataset(String version, int catalogSize, String contentFingerprint, List<MovieEntry> movies) {
-        Dataset {
+    public record Dataset(String version, int catalogSize, String contentFingerprint, List<MovieEntry> movies) {
+        public Dataset {
             movies = movies == null ? List.of() : List.copyOf(movies);
         }
     }
