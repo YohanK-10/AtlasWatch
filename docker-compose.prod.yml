@@ -1,0 +1,56 @@
+# Public server setup, layered on top of docker-compose.yml:
+#   docker compose --env-file deploy/.env -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+#
+# Only Caddy is reachable from outside. It serves the site and the API on one
+# HTTPS hostname, which the login cookies need.
+name: atlaswatch-prod
+
+services:
+  db:
+    container_name: !reset null
+    ports: !reset []
+
+  redis:
+    container_name: !reset null
+    ports: !reset []
+    # Redis holds only caches, so it may drop old entries when full.
+    command: ["redis-server", "--port", "${REDIS_PORT}", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+
+  backend:
+    container_name: !reset null
+    ports: !reset []
+    environment:
+      MAIL_FROM: ${MAIL_FROM:?set MAIL_FROM in deploy/.env}
+      ATLASWATCH_ALLOWED_ORIGIN_PATTERNS: https://${SITE_DOMAIN:?set SITE_DOMAIN in deploy/.env}
+      # Caddy ends HTTPS. This lets the API see that the visitor used it.
+      SERVER_FORWARD_HEADERS_STRATEGY: framework
+      JAVA_TOOL_OPTIONS: -Xmx768m
+
+  frontend:
+    build:
+      args:
+        NEXT_PUBLIC_API_URL: https://${SITE_DOMAIN}
+    container_name: !reset null
+    ports: !reset []
+
+  caddy:
+    image: caddy:2-alpine
+    restart: always
+    depends_on:
+      frontend:
+        condition: service_healthy
+    environment:
+      SITE_DOMAIN: ${SITE_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - atlasNetwork
+
+volumes:
+  caddy_data:
+  caddy_config:
