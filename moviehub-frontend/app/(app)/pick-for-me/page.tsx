@@ -649,6 +649,9 @@ export default function PickForMePage() {
             <div>
               <p className="text-sm font-semibold text-white">1. What kind of vibe are you after?</p>
               <p className="mt-2 text-sm text-slate-400">Choose one or more. AtlasWatch will blend them together.</p>
+              <p className="mt-1 text-xs text-slate-400">
+                Moods are matched by each film&apos;s genres, keywords and plot summary, so some films will be missed or feel off.
+              </p>
               <div className="mt-4 flex flex-wrap gap-2">
                 {MOOD_OPTIONS.map((option) => (
                   <button
