@@ -292,7 +292,7 @@ class RecommendationServiceTest {
     }
 
     @Test
-    void moodIntentGateDoesNotPadThreeMoodRequestWithPartialMatches() {
+    void moodIntentGateAcceptsTwoOfThreeMoodsButNotOne() {
         Movie completeMovie = TestFixtures.movie(14L, 114, "Complete Three-Mood Fit");
         Movie twoMoodMovie = TestFixtures.movie(15L, 115, "Only Two Moods");
         Movie oneMoodMovie = TestFixtures.movie(16L, 116, "Only One Mood");
@@ -307,13 +307,15 @@ class RecommendationServiceTest {
                 oneMoodMovie, List.of("Drama"), 0.98, 1.0 / 3.0, false, null, List.of()
         );
 
+        Set<SoloMood> moods = Set.of(SoloMood.TENSE, SoloMood.DARK, SoloMood.EMOTIONAL);
+        assertEquals(
+                List.of(twoMoods, complete),
+                recommendationService.applyMoodIntentGate(List.of(oneMood, twoMoods, complete), moods, 5)
+        );
         assertEquals(
                 List.of(complete),
-                recommendationService.applyMoodIntentGate(
-                        List.of(oneMood, twoMoods, complete),
-                        Set.of(SoloMood.TENSE, SoloMood.DARK, SoloMood.EMOTIONAL),
-                        5
-                )
+                recommendationService.applyMoodIntentGate(List.of(oneMood, twoMoods, complete), moods, 1),
+                "Complete matches must win when there are enough of them"
         );
     }
 
@@ -1071,14 +1073,14 @@ class RecommendationServiceTest {
         when(watchlistRepository.findByUserIdWithDetails(1L)).thenReturn(List.of());
         when(watchlistRepository.findMovieIdsByUserIdAndStatus(1L, WatchListStatus.WATCHED)).thenReturn(List.of());
         when(reviewRepository.findByUserIdWithDetails(1L)).thenReturn(List.of(positiveReview));
-        when(movieGenreRepository.findDistinctRecommendationReadyMoviesByGenreNames(anyCollection(), anyDouble(), any(Pageable.class)))
-                .thenReturn(genreCandidates);
+        // The rated film is excluded from the first query on, so the genre and
+        // mood channels both use the excluding variant, in that order.
         when(movieGenreRepository.findDistinctRecommendationReadyMoviesByGenreNamesExcluding(
                 anyCollection(),
                 anyDouble(),
                 anyCollection(),
                 any(Pageable.class)
-        )).thenReturn(moodCandidates);
+        )).thenReturn(genreCandidates, moodCandidates);
         lenient().when(movieRepository.findRecommendationReadyPopularMovies(anyDouble(), any(Pageable.class)))
                 .thenReturn(List.of());
         when(movieRepository.findRecommendationReadyPopularMoviesExcluding(anyDouble(), anyCollection(), any(Pageable.class)))
@@ -1218,8 +1220,8 @@ class RecommendationServiceTest {
         stubGenreCandidates(plotSimilarMovie, lessSimilarMovie);
         stubPopularCandidates();
         stubTopRatedCandidates();
-        when(movieRepository.findRecommendationReadyMovies(anyDouble()))
-                .thenReturn(List.of(seedMovie, plotSimilarMovie, lessSimilarMovie));
+        when(movieRepository.findRecommendationReadyMoviesExcluding(anyDouble(), anyCollection()))
+                .thenReturn(List.of(plotSimilarMovie, lessSimilarMovie));
         when(movieGenreRepository.findByMovieIdInWithGenre(anyCollection()))
                 .thenReturn(List.of(
                         new MovieGenre(seedMovie, scienceFiction),
