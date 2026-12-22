@@ -53,6 +53,10 @@ function movieErrorCopy(error: unknown) {
     };
   }
 
+  if (error instanceof ApiError && error.status === 503) {
+    return { title: "This film can't be loaded right now", description: error.message };
+  }
+
   return {
     title: "We couldn't load this movie",
     description: "Try again, or head back to the homepage.",

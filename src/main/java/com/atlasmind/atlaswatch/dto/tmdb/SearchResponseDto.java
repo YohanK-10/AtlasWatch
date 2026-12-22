@@ -3,7 +3,6 @@ package com.atlasmind.atlaswatch.dto.tmdb;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.util.List;
-import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
@@ -11,7 +10,6 @@ import lombok.Setter;
 @Getter
 @Setter
 @NoArgsConstructor
-@AllArgsConstructor
 @JsonIgnoreProperties(ignoreUnknown = true)
 public class SearchResponseDto {
 
@@ -23,5 +21,15 @@ public class SearchResponseDto {
 
     @JsonProperty("total_results")
     private Integer totalResults;
+
+    /** True when TMDB was unavailable and these films came from our own database instead. */
+    private boolean fromSavedFilms;
+
+    public SearchResponseDto(Integer page, List<MovieDto> results, Integer totalPages, Integer totalResults) {
+        this.page = page;
+        this.results = results;
+        this.totalPages = totalPages;
+        this.totalResults = totalResults;
+    }
 }
 

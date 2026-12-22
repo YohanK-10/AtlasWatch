@@ -5,6 +5,7 @@ import com.atlasmind.atlaswatch.exceptions.ValidationOfRefreshTokenException;
 import com.atlasmind.atlaswatch.models.RefreshToken;
 import com.atlasmind.atlaswatch.models.User;
 import com.atlasmind.atlaswatch.repository.RefreshTokenRepository;
+import com.atlasmind.atlaswatch.repository.UserRepository;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.Base64;
@@ -12,6 +13,7 @@ import lombok.Getter;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 
 /**
@@ -24,6 +26,7 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class RefreshTokenService {
     private final RefreshTokenRepository refreshTokenRepository;
+    private final UserRepository userRepository;
 
     /**
      * -- GETTER --
@@ -65,10 +68,16 @@ public class RefreshTokenService {
     /**
      * Rotates the provided token by marking it as revoked and issuing a new
      * token for the same user.  The new token is persisted and returned.
+     * Only one caller can exchange a given token, even when several try at once.
      */
+    @Transactional
     public RefreshToken rotateRefreshToken(RefreshToken oldRefreshToken) {
-        this.revokeToken(oldRefreshToken);
-        return createRefreshToken(oldRefreshToken.getUser());
+        User user = userRepository.findByIdHoldingOffPasswordChange(oldRefreshToken.getUser().getId())
+                .orElseThrow(() -> new RefreshTokenNotFoundException("Refresh token not found!! Please login again."));
+        if (refreshTokenRepository.revokeIfActive(oldRefreshToken.getId(), LocalDateTime.now()) == 0) {
+            throw new ValidationOfRefreshTokenException("Refresh token is expired! Please login again!!");
+        }
+        return createRefreshToken(user);
     }
 
     /**
