@@ -26,7 +26,7 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class RecommendationService {
 
-    private static final String RECOMMENDATION_ALGORITHM_VERSION = "v16-whole-catalog-eligibility";
+    private static final String RECOMMENDATION_ALGORITHM_VERSION = "v17-stricter-mood-cues";
     private static final String PIPELINE_DURATION_METRIC = "recommendation.pipeline.duration";
     private static final String PIPELINE_STAGE_DURATION_METRIC = "recommendation.pipeline.stage.duration";
 
