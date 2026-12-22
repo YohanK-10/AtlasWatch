@@ -13,6 +13,7 @@ import org.springframework.stereotype.Component;
 import java.time.LocalDate;
 import java.util.*;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 @Slf4j
 @Component
@@ -41,15 +42,17 @@ class CandidateRetriever {
     private static final int CATALOG_CHANNEL_LIMIT_MULTIPLIER = 4;
     private static final String CONTENT_SIMILARITY_CHANNEL = "content-similarity";
     private static final String COLLABORATIVE_CHANNEL = "collaborative";
+    private static final String CLOSEST_MATCH_CHANNEL = "closest-match";
 
     List<CatalogCandidate> retrieveCandidates(RecommendationContext context, Set<SoloMood> moods, int limit) {
-        return retrieveCandidatesWithStats(context, moods, limit).candidates();
+        return retrieveCandidatesWithStats(context, moods, limit, CatalogEligibility.UNRESTRICTED).candidates();
     }
 
     CandidateRetrievalResult retrieveCandidatesWithStats(
             RecommendationContext context,
             Set<SoloMood> moods,
-            int limit
+            int limit,
+            CatalogEligibility eligibility
     ) {
         int channelPoolSize = Math.min(
                 MAX_CHANNEL_POOL_SIZE,
@@ -66,7 +69,10 @@ class CandidateRetriever {
                 Math.max(MIN_CATALOG_CHANNEL_LIMIT, limit * CATALOG_CHANNEL_LIMIT_MULTIPLIER)
         );
 
-        Set<Long> baseExcludedMovieIds = baseExcludedMovieIds(context);
+        Set<Long> baseExcludedMovieIds = combineExcludedMovieIds(
+                baseExcludedMovieIds(context),
+                eligibility.ineligibleMovieIds()
+        );
         LinkedHashMap<Long, CandidateAccumulator> mergedCandidates = new LinkedHashMap<>();
 
         ChannelRetrievalStats watchlistStats = appendChannel(
@@ -157,6 +163,12 @@ class CandidateRetriever {
                 totalCandidateLimit
         );
 
+        List<CatalogCandidate> closestMatches = eligibility.closestMatches().stream()
+                .filter(movie -> !mergedCandidates.containsKey(movie.getId()))
+                .filter(movie -> recommendationScorer.isRetrievableCandidate(movie, baseExcludedMovieIds))
+                .map(movie -> new CatalogCandidate(movie, List.of(CLOSEST_MATCH_CHANNEL), 0.0))
+                .toList();
+
         log.info(
                 "Recommendation candidate retrieval -> watchlist[fetched={}, sampled={}, eligible={}, added={}, overlapDropped={}], genreAffinity[fetched={}, sampled={}, eligible={}, added={}, overlapDropped={}], moodAligned[fetched={}, sampled={}, eligible={}, added={}, overlapDropped={}], collaborative[fetched={}, sampled={}, eligible={}, added={}, overlapDropped={}], popular[fetched={}, sampled={}, eligible={}, added={}, overlapDropped={}], highRated[fetched={}, sampled={}, eligible={}, added={}, overlapDropped={}], contentSimilarity[fetched={}, sampled={}, eligible={}, added={}, overlapDropped={}], merged={}, penalized={}, suppressed={}, anonymous={}, coldStart={}",
                 watchlistStats.fetchedCount(), watchlistStats.sampledCount(), watchlistStats.eligibleCount(), watchlistStats.uniqueAddedCount(), watchlistStats.overlapDroppedCount(),
@@ -173,10 +185,12 @@ class CandidateRetriever {
                 context.coldStart()
         );
 
-        List<CatalogCandidate> candidates = mergedCandidates.values().stream()
-                .limit(totalCandidateLimit)
-                .map(CandidateAccumulator::toCatalogCandidate)
-                .toList();
+        List<CatalogCandidate> candidates = Stream.concat(
+                mergedCandidates.values().stream()
+                        .limit(totalCandidateLimit)
+                        .map(CandidateAccumulator::toCatalogCandidate),
+                closestMatches.stream()
+        ).toList();
         Map<String, ChannelRetrievalStats> channelStats = List.of(
                         watchlistStats,
                         genreAffinityStats,
@@ -192,7 +206,7 @@ class CandidateRetriever {
                         (left, right) -> left,
                         LinkedHashMap::new
                 ));
-        return new CandidateRetrievalResult(candidates, channelStats, mergedCandidates.size());
+        return new CandidateRetrievalResult(candidates, channelStats, candidates.size());
     }
 
     private ChannelRetrievalStats appendChannel(
