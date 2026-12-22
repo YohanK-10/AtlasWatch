@@ -19,6 +19,7 @@ import org.springframework.util.StopWatch;
 
 import java.time.LocalDateTime;
 import java.util.*;
+import java.util.function.ToDoubleFunction;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -26,7 +27,7 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class RecommendationService {
 
-    private static final String RECOMMENDATION_ALGORITHM_VERSION = "v17-stricter-mood-cues";
+    private static final String RECOMMENDATION_ALGORITHM_VERSION = "v18-varied-first-list";
     private static final String PIPELINE_DURATION_METRIC = "recommendation.pipeline.duration";
     private static final String PIPELINE_STAGE_DURATION_METRIC = "recommendation.pipeline.stage.duration";
 
@@ -51,6 +52,7 @@ public class RecommendationService {
     private static final int COLLABORATIVE_SEED_LIMIT = 10;
     private static final int CALIBRATION_RERANKING_POOL_MULTIPLIER = 3;
     private static final int POSITIVE_REVIEW_SEED_THRESHOLD = 8;
+    private static final double VISIT_VARIATION = 0.15;
     private static final double IGNORED_RECOMMENDATION_PENALTY = 0.15;
     private static final int IGNORED_RECOMMENDATION_LOOKBACK_DAYS = 14;
     private static final long IGNORED_RECOMMENDATION_THRESHOLD = 2L;
@@ -581,6 +583,19 @@ public class RecommendationService {
             timer.stop();
         }
 
+        ToDoubleFunction<CatalogRecommendation> scoreOf = visitScore(rankedRecommendations, moods, context.rotationKey());
+        if (context.rotationKey() != null) {
+            baselineResult = preserveBaselineRuntimeCompliance(
+                    preserveBaselineMoodCoverage(
+                            rerankCatalogSubset(rankedRecommendations, scoreOf, context.tasteProfile(), limit),
+                            baselineResult,
+                            moods
+                    ),
+                    baselineResult,
+                    runtimePreference
+            );
+        }
+
         return applySessionRotation(
                 baselineResult,
                 rankedRecommendations,
@@ -588,8 +603,34 @@ public class RecommendationService {
                 moods,
                 runtimePreference,
                 context.tasteProfile(),
+                scoreOf,
                 limit
         );
+    }
+
+    /**
+     * Gives each visit its own lists. Once the answers narrow the catalog to
+     * one small pool, ranking alone returns the same films to everyone. Each
+     * visit token adds a small bonus per film, so films with close scores trade
+     * places while clearly stronger ones stay likely. It also applies when films
+     * were already seen, because the page loads a list before a mood is picked.
+     */
+    private ToDoubleFunction<CatalogRecommendation> visitScore(
+            List<CatalogRecommendation> candidates,
+            Set<SoloMood> moods,
+            String rotationKey
+    ) {
+        if (rotationKey == null) {
+            return recommendation -> intentAwareScore(recommendation, moods);
+        }
+        Map<Long, Double> bonusByMovieId = new HashMap<>();
+        candidates.forEach(recommendation -> {
+            Long movieId = recommendation.movie().getId();
+            long seed = 31L * rotationKey.hashCode() + movieId;
+            bonusByMovieId.put(movieId, new SplittableRandom(seed).nextDouble() * VISIT_VARIATION);
+        });
+        return recommendation -> intentAwareScore(recommendation, moods)
+                + bonusByMovieId.get(recommendation.movie().getId());
     }
 
     /**
@@ -760,6 +801,20 @@ public class RecommendationService {
             UserTasteProfile tasteProfile,
             int limit
     ) {
+        return applySessionRotation(baselineResult, rankedCandidates, sessionSeenMovieIds, moods, runtimePreference,
+                tasteProfile, recommendation -> intentAwareScore(recommendation, moods), limit);
+    }
+
+    private List<CatalogRecommendation> applySessionRotation(
+            List<CatalogRecommendation> baselineResult,
+            List<CatalogRecommendation> rankedCandidates,
+            Set<Long> sessionSeenMovieIds,
+            Set<SoloMood> moods,
+            RuntimePreference runtimePreference,
+            UserTasteProfile tasteProfile,
+            ToDoubleFunction<CatalogRecommendation> scoreOf,
+            int limit
+    ) {
         if (baselineResult == null || baselineResult.isEmpty()
                 || sessionSeenMovieIds == null || sessionSeenMovieIds.isEmpty()) {
             return baselineResult == null ? List.of() : List.copyOf(baselineResult);
@@ -773,10 +828,13 @@ public class RecommendationService {
         }
         List<CatalogRecommendation> result;
         if (unseenCandidates.size() >= limit) {
-            result = new ArrayList<>(rerankCatalogSubset(unseenCandidates, moods, tasteProfile, limit));
+            result = new ArrayList<>(rerankCatalogSubset(
+                    unseenCandidates, scoreOf, tasteProfile, limit));
         } else {
             result = new ArrayList<>(
-                    rerankCatalogSubset(unseenCandidates, moods, tasteProfile, unseenCandidates.size())
+                    rerankCatalogSubset(
+                            unseenCandidates, scoreOf, tasteProfile,
+                            unseenCandidates.size())
             );
         }
         Set<Long> selectedIds = result.stream()
@@ -836,7 +894,7 @@ public class RecommendationService {
     private List<CatalogRecommendation> preserveBaselineFloor(
             List<CatalogRecommendation> rotated,
             List<CatalogRecommendation> baseline,
-            java.util.function.ToDoubleFunction<CatalogRecommendation> qualityOf
+            ToDoubleFunction<CatalogRecommendation> qualityOf
     ) {
         if (rotated.isEmpty() || baseline.isEmpty()) {
             return List.copyOf(rotated);
@@ -882,7 +940,7 @@ public class RecommendationService {
 
     private List<CatalogRecommendation> rerankCatalogSubset(
             List<CatalogRecommendation> candidates,
-            Set<SoloMood> moods,
+            ToDoubleFunction<CatalogRecommendation> scoreOf,
             UserTasteProfile tasteProfile,
             int limit
     ) {
@@ -896,7 +954,7 @@ public class RecommendationService {
         List<CatalogRecommendation> diverse = recommendationScorer.rerankForDiversity(
                 candidates,
                 poolSize,
-                recommendation -> intentAwareScore(recommendation, moods),
+                scoreOf,
                 CatalogRecommendation::genres
         );
         if (tasteProfile == null || tasteProfile.positiveGenreWeights().isEmpty()) {
@@ -905,7 +963,7 @@ public class RecommendationService {
         return recommendationScorer.rerankForCalibration(
                 diverse,
                 limit,
-                recommendation -> intentAwareScore(recommendation, moods),
+                scoreOf,
                 CatalogRecommendation::genres,
                 tasteProfile.positiveGenreWeights()
         );

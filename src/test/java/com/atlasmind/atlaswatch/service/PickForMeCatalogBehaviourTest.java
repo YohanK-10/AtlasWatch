@@ -201,6 +201,46 @@ class PickForMeCatalogBehaviourTest {
     }
 
     @Test
+    void freshVisitsStartWithDifferentFilmsForEveryMood() {
+        for (SoloMood mood : SoloMood.values()) {
+            Set<Set<Long>> lists = new HashSet<>();
+            Set<Long> films = new HashSet<>();
+            for (int visit = 0; visit < 8; visit++) {
+                List<Long> picks = ids(pick(List.of(requestName(mood)), "any", "any", "visit-" + visit));
+                lists.add(Set.copyOf(picks));
+                films.addAll(picks);
+            }
+            assertTrue(lists.size() >= 6, mood + " gave only " + lists.size() + " different lists in 8 visits");
+            assertTrue(films.size() >= 2 * LIMIT, mood + " showed only " + films.size() + " films in 8 visits");
+        }
+    }
+
+    /** The page loads an "any" list before a mood is picked, so the mood request already carries seen films. */
+    @Test
+    void visitsDifferWhenTheMoodIsPickedAfterTheOpeningList() {
+        for (SoloMood mood : SoloMood.values()) {
+            if (mood == SoloMood.ANY) {
+                continue;
+            }
+            Set<Set<Integer>> lists = new HashSet<>();
+            Set<Integer> films = new HashSet<>();
+            for (int visit = 0; visit < 8; visit++) {
+                String token = "visit-" + visit;
+                List<Integer> opening = pick(List.of("any"), "any", "any", token).stream()
+                        .map(RecommendationEvaluationRun.Item::tmdbId).toList();
+                RecommendationRequestDto request = request(List.of(requestName(mood)), "any", "any", token);
+                request.setSeenTmdbIds(opening);
+                List<Integer> picks = recommendationService.evaluateRecommendations(request, VISITOR).items().stream()
+                        .map(RecommendationEvaluationRun.Item::tmdbId).toList();
+                lists.add(Set.copyOf(picks));
+                films.addAll(picks);
+            }
+            assertTrue(lists.size() >= 6, mood + " gave only " + lists.size() + " different lists in 8 visits");
+            assertTrue(films.size() >= 2 * LIMIT, mood + " showed only " + films.size() + " films in 8 visits");
+        }
+    }
+
+    @Test
     void tryingAnotherMixKeepsFindingNewFilms() {
         for (List<String> moods : List.of(
                 List.of("comforting"),
@@ -235,21 +275,6 @@ class PickForMeCatalogBehaviourTest {
                 int offered = sources.get(source).uniqueAdded();
                 assertTrue(offered >= 3 * LIMIT, source + " offered only " + offered + " films to choose from");
             }
-        }
-    }
-
-    /**
-     * Only for answers where this holds today. Some moods, such as comforting and
-     * eerie, start with the same five films on every fresh visit.
-     */
-    @Test
-    void aNewMixCanChangeTheListEvenWhenNothingWasMarkedAsSeen() {
-        for (String mood : List.of("any", "funny", "tense")) {
-            Set<List<Long>> lists = new HashSet<>();
-            for (String rotation : ROTATIONS) {
-                lists.add(ids(pick(List.of(mood), "any", "any", rotation)));
-            }
-            assertTrue(lists.size() > 1, mood + " gave the same list for every mix");
         }
     }
 
