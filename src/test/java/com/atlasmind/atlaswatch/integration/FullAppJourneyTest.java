@@ -304,6 +304,26 @@ class FullAppJourneyTest {
         }
     }
 
+    /**
+     * The website keeps one CSRF token, and the server may replace it after a change.
+     * An outdated token must be answered with 403, because the website then fetches
+     * a new token and retries. A 401 would tell the person to sign in again.
+     */
+    @Test
+    void severalQuickAnswersInARowDoNotSignThePersonOut() throws Exception {
+        Browser viewer = signedIn("quinn");
+        JsonNode keptToken = viewer.get("/auth/csrf").json();
+        for (String mood : List.of("comforting", "tense", "funny", "dark")) {
+            Reply reply = viewer.send("POST", "/api/recommendations", mix(mood, "quick"), keptToken);
+            if (reply.status() == 403) {
+                keptToken = viewer.get("/auth/csrf").json();
+                reply = viewer.send("POST", "/api/recommendations", mix(mood, "quick"), keptToken);
+            }
+            assertEquals(200, reply.status(), "Choosing " + mood);
+            assertEquals(5, reply.json().size());
+        }
+    }
+
     @Test
     void changingAnAnswerChangesTheListForAGuest() throws Exception {
         Browser guest = new Browser();
@@ -419,7 +439,10 @@ class FullAppJourneyTest {
         }
 
         Reply send(String method, String path, String body) throws Exception {
-            JsonNode csrf = get("/auth/csrf").json();
+            return send(method, path, body, get("/auth/csrf").json());
+        }
+
+        Reply send(String method, String path, String body, JsonNode csrf) throws Exception {
             return exchange(HttpRequest.newBuilder(address(path))
                     .header("Content-Type", "application/json")
                     .header(csrf.get("headerName").asText(), csrf.get("token").asText())
