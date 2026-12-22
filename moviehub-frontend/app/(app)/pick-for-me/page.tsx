@@ -223,10 +223,13 @@ export default function PickForMePage() {
   const [sessionStateReady, setSessionStateReady] = useState(false);
   const skipRestoredAutoLoad = useRef(false);
   const sessionSeenTmdbIds = useRef<number[]>([]);
+  const latestRequestId = useRef(0);
   const deferredSeedMovieInput = useDeferredValue(seedMovieInput);
   const seedTmdbIds = useMemo(() => parseSeedTmdbIds(deferredSeedMovieInput), [deferredSeedMovieInput]);
 
   useEffect(() => {
+    // Answers still in flight belong to the previous sign-in state.
+    latestRequestId.current += 1;
     const persisted = readPersistedState(isAuthenticated);
     if (persisted) {
       setSelectedMoods(persisted.selectedMoods);
@@ -241,6 +244,8 @@ export default function PickForMePage() {
       sessionSeenTmdbIds.current = persisted.seenTmdbIds;
       setLoading(false);
       skipRestoredAutoLoad.current = true;
+    } else {
+      sessionSeenTmdbIds.current = [];
     }
     setSessionStateReady(true);
   }, [isAuthenticated]);
@@ -307,6 +312,7 @@ export default function PickForMePage() {
       refreshToken?: string;
       seenTmdbIds?: number[];
     }) => {
+      const requestId = ++latestRequestId.current;
       setLoading(true);
       setError(null);
 
@@ -327,6 +333,8 @@ export default function PickForMePage() {
         const data = isAuthenticated
           ? await getRecommendations(request)
           : await getColdStartRecommendations(request);
+        // A newer request has started, so these films must not be shown or counted as seen.
+        if (requestId !== latestRequestId.current) return;
         const nextSeenTmdbIds = Array.from(new Set([
           ...(request.seenTmdbIds ?? []),
           ...data.map((recommendation) => recommendation.tmdbId),
@@ -348,6 +356,7 @@ export default function PickForMePage() {
         });
         setFeedback(null);
       } catch (loadError) {
+        if (requestId !== latestRequestId.current) return;
         setResults([]);
         setError(loadError);
         setFeedback({
@@ -356,7 +365,7 @@ export default function PickForMePage() {
           message: getErrorMessage(loadError, "AtlasWatch couldn't finish building your shortlist."),
         });
       } finally {
-        setLoading(false);
+        if (requestId === latestRequestId.current) setLoading(false);
       }
     },
     [isAuthenticated, limit, runtimePreference, seedMovieInput, seedTmdbIds, selectedMoods, selectedReleaseEras, starterGenres, starterKeywords]
@@ -377,7 +386,7 @@ export default function PickForMePage() {
       starterKeywords,
       seedTmdbIds,
       seedMovieInput,
-      seenTmdbIds: [],
+      seenTmdbIds: sessionSeenTmdbIds.current,
     });
   }, [isAuthenticated, limit, loadRecommendations, runtimePreference, seedMovieInput, seedTmdbIds, selectedMoods, selectedReleaseEras, sessionStateReady, starterGenres, starterKeywords]);
 
