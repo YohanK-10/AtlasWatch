@@ -1,7 +1,6 @@
 package com.atlasmind.atlaswatch.config;
 
 import com.atlasmind.atlaswatch.service.JwtService;
-import io.jsonwebtoken.ExpiredJwtException;
 import io.jsonwebtoken.JwtException;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -62,19 +61,19 @@ public class JwtAuthFilter extends OncePerRequestFilter {
                     SecurityContextHolder.getContext().setAuthentication(authToken);
                 }
             }
-            filterChain.doFilter(request, response);
         } catch (NoSuchAlgorithmException e) {
             response.sendError(HttpServletResponse.SC_UNAUTHORIZED, "Invalid encryption Algorithm");
+            return;
         } catch (InvalidKeySpecException e) {
             response.sendError(HttpServletResponse.SC_UNAUTHORIZED, "Invalid key specification");
-        } catch (ExpiredJwtException e) {
-            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-            response.getWriter().write("Token expired");
+            return;
         } catch (JwtException | IllegalArgumentException ex) {
-            // other JWT errors: malformed, unsupported, etc.
-            response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-            response.getWriter().write("Invalid token");
+            // An expired or unreadable token means "signed out", not "reject everything".
+            // Protected routes still answer 401; public routes and /auth/refresh must
+            // keep working, or an expired token would block its own replacement.
+            SecurityContextHolder.clearContext();
         }
+        filterChain.doFilter(request, response);
     }
 }
 

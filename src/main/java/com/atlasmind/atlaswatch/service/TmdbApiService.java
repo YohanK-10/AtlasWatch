@@ -2,11 +2,13 @@ package com.atlasmind.atlaswatch.service;
 
 import com.atlasmind.atlaswatch.dto.tmdb.MovieDetailDto;
 import com.atlasmind.atlaswatch.dto.tmdb.SearchResponseDto;
+import com.atlasmind.atlaswatch.exceptions.ResourceNotFoundException;
 import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
 import io.github.resilience4j.retry.annotation.Retry;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.util.UriBuilder;
 
@@ -110,6 +112,12 @@ public class TmdbApiService {
     private SearchResponseDto searchMoviesFallback(String query, int page, Throwable t) {
         log.warn("TMDB search failed for query '{}' page {}: {}", query, page, t.getMessage());
         return null;
+    }
+
+    /** TMDB answered, and has no such film. That is different from TMDB not answering. */
+    @SuppressWarnings("unused")
+    private MovieDetailDto getMovieDetailsFallback(Long tmdbId, HttpClientErrorException.NotFound t) {
+        throw new ResourceNotFoundException("Movie", "tmdbId", tmdbId.toString());
     }
 
     @SuppressWarnings("unused")

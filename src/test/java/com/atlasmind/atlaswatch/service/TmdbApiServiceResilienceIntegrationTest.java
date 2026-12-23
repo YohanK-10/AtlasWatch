@@ -26,7 +26,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.springframework.test.web.client.response.MockRestResponseCreators.withResourceNotFound;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withServerError;
+import com.atlasmind.atlaswatch.exceptions.ResourceNotFoundException;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
 @SpringBootTest(
@@ -94,6 +97,24 @@ class TmdbApiServiceResilienceIntegrationTest {
 
         assertNull(result);
         mockRestServiceServer.verify();
+    }
+
+    @Test
+    void askingForFilmsThatDoNotExistDoesNotCountAsAnOutage() {
+        mockRestServiceServer.expect(ExpectedCount.times(12), requestTo(org.hamcrest.Matchers.startsWith("https://tmdb.test/movie/")))
+                .andRespond(withResourceNotFound());
+
+        for (long id = 1; id <= 12; id++) {
+            long missing = id;
+            assertThrows(ResourceNotFoundException.class, () -> tmdbApiService.getMovieDetails(missing));
+        }
+
+        // Exactly 12 calls: none was retried.
+        mockRestServiceServer.verify();
+        assertEquals(
+                io.github.resilience4j.circuitbreaker.CircuitBreaker.State.CLOSED,
+                circuitBreakerRegistry.circuitBreaker("tmdb").getState()
+        );
     }
 
     @Test

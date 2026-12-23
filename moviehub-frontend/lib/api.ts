@@ -131,10 +131,17 @@ async function buildHeaders(init?: RequestInit, forceCsrf = false): Promise<Head
   return headers;
 }
 
+// A refresh token works only once. The lock makes tabs take turns, so the second
+// tab sends the new token the first one received instead of the one it used up.
+function withRefreshLock(refresh: () => Promise<boolean>): Promise<boolean> {
+  if (typeof navigator === "undefined" || !navigator.locks) return refresh();
+  return navigator.locks.request("atlaswatch-session-refresh", refresh);
+}
+
 async function refreshAccessToken(): Promise<boolean> {
   if (refreshRequest) return refreshRequest;
 
-  refreshRequest = (async () => {
+  refreshRequest = withRefreshLock(async () => {
     try {
       const headers = await buildHeaders({ method: "POST" });
       let response = await fetch(`${API_BASE}/auth/refresh`, {
@@ -154,10 +161,10 @@ async function refreshAccessToken(): Promise<boolean> {
       return response.ok;
     } catch {
       return false;
-    } finally {
-      refreshRequest = null;
     }
-  })();
+  }).finally(() => {
+    refreshRequest = null;
+  });
 
   return refreshRequest;
 }
@@ -179,9 +186,9 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
       headers,
     });
 
-    // Spring Security rotates the CSRF token after a successful login. The
-    // client may still have the pre-login token cached, so retry a rejected
-    // mutation once with a freshly issued token. A genuine authorization
+    // The cached CSRF token can stop matching its cookie, for example when the
+    // cookie was cleared, so retry a rejected mutation once with a freshly
+    // issued token. A genuine authorization
     // failure remains a 403 after this single retry.
     if (response.status === 403 && isMutation(init)) {
       response = await fetch(`${API_BASE}${path}`, {
