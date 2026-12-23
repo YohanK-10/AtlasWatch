@@ -19,6 +19,13 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           <Navbar />
         </Suspense>
         <main className="pb-16">{children}</main>
+        <footer className="px-6 pb-8 text-center text-xs text-white/50">
+          Film data and images come from{" "}
+          <a className="underline hover:text-white" href="https://www.themoviedb.org" rel="noreferrer" target="_blank">
+            TMDB
+          </a>
+          . This product uses the TMDB API but is not endorsed or certified by TMDB.
+        </footer>
       </div>
     </AuthProvider>
   );

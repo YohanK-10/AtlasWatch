@@ -63,3 +63,6 @@ docs/AtlasWatch_Codebase_Handoff_*.docx
 docs/AtlasWatch_Recommendation_Checklist.docx
 docs/*_Resume.pdf
 docs/create_atlaswatch_handoff_doc.py
+
+# Server database copies
+backups/

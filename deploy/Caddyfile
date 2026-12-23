@@ -1,0 +1,27 @@
+{$SITE_DOMAIN} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+	}
+
+	# Only these two paths reach the API. /actuator stays private.
+	@api path /api/* /auth/*
+	handle @api {
+		request_body {
+			max_size 1MB
+		}
+		reverse_proxy backend:8080 {
+			# Visitors can fake this header, and Spring trusts it over the
+			# X-Forwarded-For that Caddy sets. The login limit needs the real address.
+			header_up -Forwarded
+		}
+	}
+
+	handle {
+		reverse_proxy frontend:3000
+	}
+}
