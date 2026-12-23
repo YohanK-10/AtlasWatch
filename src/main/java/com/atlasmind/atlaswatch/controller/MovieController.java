@@ -49,13 +49,7 @@ public class MovieController {
             @RequestParam String query,
             @RequestParam(defaultValue = "1") int page) {
 
-        SearchResponseDto response = movieService.searchMovies(query, page);
-
-        if (response == null) {
-            throw new ResourceNotFoundException("Movie", "query", query);
-        }
-
-        return ResponseEntity.ok(response);
+        return ResponseEntity.ok(movieService.searchMovies(query, page));
     }
 
     /**
@@ -69,11 +63,7 @@ public class MovieController {
     public ResponseEntity<SearchResponseDto> getTrendingMovies() {
         SearchResponseDto response = movieService.getTrendingMovies();
 
-        if (response == null) {
-            throw new ResourceNotFoundException("Trending movies not available");
-        }
-
-        return ResponseEntity.ok(response);
+        return ResponseEntity.ok(response != null ? response : movieService.getSavedPopularMovies());
     }
 
     /**

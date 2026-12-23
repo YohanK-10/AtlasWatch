@@ -4,6 +4,8 @@ import com.atlasmind.atlaswatch.dto.response.MovieResponseDto;
 import com.atlasmind.atlaswatch.dto.tmdb.MovieDetailDto;
 import com.atlasmind.atlaswatch.dto.tmdb.MovieDto;
 import com.atlasmind.atlaswatch.dto.tmdb.SearchResponseDto;
+import com.atlasmind.atlaswatch.exceptions.ResourceNotFoundException;
+import com.atlasmind.atlaswatch.exceptions.ServiceUnavailableException;
 import com.atlasmind.atlaswatch.models.Genre;
 import com.atlasmind.atlaswatch.models.Keyword;
 import com.atlasmind.atlaswatch.models.Movie;
@@ -27,6 +29,7 @@ import java.util.function.Consumer;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.cache.annotation.Cacheable;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -36,6 +39,7 @@ import org.springframework.transaction.annotation.Transactional;
 public class MovieService {
 
     private static final int CACHE_HOURS = 24;
+    private static final int SAVED_PAGE_SIZE = 20;
 
     private final MovieRepository movieRepository;
     private final GenreRepository genreRepository;
@@ -55,7 +59,12 @@ public class MovieService {
 
         log.debug("Cache {} for tmdbId={} - calling TMDB", cached.isPresent() ? "STALE" : "MISS", tmdbId);
 
-        MovieDetailDto tmdbData = tmdbApiService.getMovieDetails(tmdbId.longValue());
+        MovieDetailDto tmdbData;
+        try {
+            tmdbData = tmdbApiService.getMovieDetails(tmdbId.longValue());
+        } catch (ResourceNotFoundException removedFromTmdb) {
+            return cached.orElseThrow(() -> removedFromTmdb);
+        }
         if (tmdbData != null) {
             return saveOrUpdateMovieDetails(tmdbData, cached.orElse(null));
         }
@@ -65,8 +74,8 @@ public class MovieService {
             return cached.get();
         }
 
-        log.error("No data available for tmdbId={}", tmdbId);
-        return null;
+        throw new ServiceUnavailableException(
+                "We can't load this film right now because our film data source isn't responding. Please try again soon.");
     }
 
     @Transactional
@@ -79,10 +88,54 @@ public class MovieService {
             }
         }
 
+        return response != null ? response : searchSavedFilms(query, page);
+    }
+
+    private SearchResponseDto searchSavedFilms(String query, int page) {
+        int safePage = Math.max(1, page);
+        List<Movie> found = movieRepository.searchByFullText(
+                query, SAVED_PAGE_SIZE + 1, (safePage - 1) * SAVED_PAGE_SIZE);
+        if (found.isEmpty() && safePage == 1) {
+            throw new ServiceUnavailableException(
+                    "Search is limited right now because our film data source isn't responding. Please try again soon.");
+        }
+        // One extra row is requested only to learn whether there is another page.
+        boolean hasMore = found.size() > SAVED_PAGE_SIZE;
+        List<Movie> shown = found.subList(0, Math.min(found.size(), SAVED_PAGE_SIZE));
+        return fromSavedFilms(shown, safePage, hasMore ? safePage + 1 : safePage);
+    }
+
+    /** Stands in for the trending list while TMDB is unavailable. */
+    @Transactional(readOnly = true)
+    public SearchResponseDto getSavedPopularMovies() {
+        List<Movie> popular = movieRepository.findTopPopularMovies(PageRequest.of(0, SAVED_PAGE_SIZE));
+        if (popular.isEmpty()) {
+            throw new ServiceUnavailableException(
+                    "We can't load films right now because our film data source isn't responding. Please try again soon.");
+        }
+        return fromSavedFilms(popular, 1, 1);
+    }
+
+    private SearchResponseDto fromSavedFilms(List<Movie> movies, int page, int totalPages) {
+        List<MovieDto> results = movies.stream().map(movie -> new MovieDto(
+                movie.getTmdbId().longValue(),
+                movie.getMovieTitle(),
+                movie.getOverview(),
+                movie.getPopularity(),
+                movie.getPosterPath(),
+                movie.getBackdropPath(),
+                movie.getReleaseDate() == null ? null : movie.getReleaseDate().toString(),
+                movie.getMovieRating(),
+                movie.getVoteCount(),
+                List.of())).toList();
+        SearchResponseDto response = new SearchResponseDto(
+                page, results, totalPages, (page - 1) * SAVED_PAGE_SIZE + results.size());
+        response.setFromSavedFilms(true);
         return response;
     }
 
-    @Cacheable(value = "trending", key = "'daily'")
+    /** Null when TMDB is unavailable. That is never cached, so recovery shows at once. */
+    @Cacheable(value = "trending", key = "'daily'", unless = "#result == null")
     @Transactional
     public SearchResponseDto getTrendingMovies() {
         SearchResponseDto response = tmdbApiService.getTrendingMovies();

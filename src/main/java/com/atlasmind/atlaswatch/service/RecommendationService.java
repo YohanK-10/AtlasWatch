@@ -19,6 +19,7 @@ import org.springframework.util.StopWatch;
 
 import java.time.LocalDateTime;
 import java.util.*;
+import java.util.function.ToDoubleFunction;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -26,7 +27,7 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class RecommendationService {
 
-    private static final String RECOMMENDATION_ALGORITHM_VERSION = "v15-session-aware-rotation";
+    private static final String RECOMMENDATION_ALGORITHM_VERSION = "v18-varied-first-list";
     private static final String PIPELINE_DURATION_METRIC = "recommendation.pipeline.duration";
     private static final String PIPELINE_STAGE_DURATION_METRIC = "recommendation.pipeline.stage.duration";
 
@@ -51,6 +52,7 @@ public class RecommendationService {
     private static final int COLLABORATIVE_SEED_LIMIT = 10;
     private static final int CALIBRATION_RERANKING_POOL_MULTIPLIER = 3;
     private static final int POSITIVE_REVIEW_SEED_THRESHOLD = 8;
+    private static final double VISIT_VARIATION = 0.15;
     private static final double IGNORED_RECOMMENDATION_PENALTY = 0.15;
     private static final int IGNORED_RECOMMENDATION_LOOKBACK_DAYS = 14;
     private static final long IGNORED_RECOMMENDATION_THRESHOLD = 2L;
@@ -370,6 +372,14 @@ public class RecommendationService {
                 .filter(Objects::nonNull)
                 .forEach(interactedMovieIds::add);
 
+        // A review means the film has been seen, whether or not it was also
+        // marked watched. It still shapes the taste profile below.
+        Set<Long> alreadySeenMovieIds = new LinkedHashSet<>(watchedMovieIds);
+        reviews.stream()
+                .map(review -> review.getMovie() != null ? review.getMovie().getId() : null)
+                .filter(Objects::nonNull)
+                .forEach(alreadySeenMovieIds::add);
+
         Set<Long> profileMovieIds = new LinkedHashSet<>(activeWatchlistByMovieId.keySet());
         reviews.stream()
                 .map(review -> review.getMovie().getId())
@@ -425,7 +435,7 @@ public class RecommendationService {
         return new RecommendationContext(
                 user.getId(),
                 activeWatchlistByMovieId,
-                watchedMovieIds,
+                alreadySeenMovieIds,
                 penalizedMovieIds,
                 suppressedMovieIds,
                 sessionSeenMovieIds,
@@ -478,8 +488,16 @@ public class RecommendationService {
         Set<ReleaseEra> releaseEras = ReleaseEra.from(request != null ? request.getReleaseEras() : null);
         int limit = normalizeLimit(request != null ? request.getLimit() : null);
 
+        timer.start("catalogEligibility");
+        CatalogEligibility eligibility = resolveCatalogEligibility(
+                context, moods, runtimePreference, releaseEras, limit
+        );
+        timer.stop();
+
         timer.start("candidateRetrieval");
-        CandidateRetrievalResult retrieval = candidateRetriever.retrieveCandidatesWithStats(context, moods, limit);
+        CandidateRetrievalResult retrieval = candidateRetriever.retrieveCandidatesWithStats(
+                context, moods, limit, eligibility
+        );
         List<CatalogCandidate> candidates = retrieval.candidates();
         if (retrievalTrace != null) {
             retrievalTrace.set(retrieval);
@@ -565,6 +583,19 @@ public class RecommendationService {
             timer.stop();
         }
 
+        ToDoubleFunction<CatalogRecommendation> scoreOf = visitScore(rankedRecommendations, moods, context.rotationKey());
+        if (context.rotationKey() != null) {
+            baselineResult = preserveBaselineRuntimeCompliance(
+                    preserveBaselineMoodCoverage(
+                            rerankCatalogSubset(rankedRecommendations, scoreOf, context.tasteProfile(), limit),
+                            baselineResult,
+                            moods
+                    ),
+                    baselineResult,
+                    runtimePreference
+            );
+        }
+
         return applySessionRotation(
                 baselineResult,
                 rankedRecommendations,
@@ -572,8 +603,188 @@ public class RecommendationService {
                 moods,
                 runtimePreference,
                 context.tasteProfile(),
+                scoreOf,
                 limit
         );
+    }
+
+    /**
+     * Gives each visit its own lists. Once the answers narrow the catalog to
+     * one small pool, ranking alone returns the same films to everyone. Each
+     * visit token adds a small bonus per film, so films with close scores trade
+     * places while clearly stronger ones stay likely. It also applies when films
+     * were already seen, because the page loads a list before a mood is picked.
+     */
+    private ToDoubleFunction<CatalogRecommendation> visitScore(
+            List<CatalogRecommendation> candidates,
+            Set<SoloMood> moods,
+            String rotationKey
+    ) {
+        if (rotationKey == null) {
+            return recommendation -> intentAwareScore(recommendation, moods);
+        }
+        Map<Long, Double> bonusByMovieId = new HashMap<>();
+        candidates.forEach(recommendation -> {
+            Long movieId = recommendation.movie().getId();
+            long seed = 31L * rotationKey.hashCode() + movieId;
+            bonusByMovieId.put(movieId, new SplittableRandom(seed).nextDouble() * VISIT_VARIATION);
+        });
+        return recommendation -> intentAwareScore(recommendation, moods)
+                + bonusByMovieId.get(recommendation.movie().getId());
+    }
+
+    /**
+     * Applies the person's answers to every usable film before a pool is drawn.
+     * The retrieval channels pick by popularity, rating, and genre without
+     * knowing the era, runtime, or mood cues, so filtering their small pool
+     * afterwards left requests short of films the catalog did contain.
+     */
+    private CatalogEligibility resolveCatalogEligibility(
+            RecommendationContext context,
+            Set<SoloMood> moods,
+            RuntimePreference runtimePreference,
+            Set<ReleaseEra> releaseEras,
+            int limit
+    ) {
+        if (!recommendationScorer.hasMoodIntent(moods)
+                && runtimePreference == RuntimePreference.ANY
+                && !ReleaseEra.hasIntent(releaseEras)) {
+            return CatalogEligibility.UNRESTRICTED;
+        }
+
+        List<Movie> catalog = movieRepository.findRecommendationReadyMovies(
+                RecommendationScorer.MIN_RECOMMENDATION_RATING
+        );
+        // Watched and suppressed films cannot be shown, so they must not count
+        // towards a mood or runtime tier being large enough.
+        List<Movie> usableMovies = catalog.stream()
+                .filter(recommendationScorer::isRecommendationReady)
+                .filter(movie -> recommendationScorer.passesScoringHardFilters(movie, runtimePreference))
+                .filter(movie -> !context.watchedMovieIds().contains(movie.getId()))
+                .filter(movie -> !context.suppressedMovieIds().contains(movie.getId()))
+                .toList();
+        List<Long> usableMovieIds = usableMovies.stream().map(Movie::getId).toList();
+        boolean needsLabels = recommendationScorer.hasMoodIntent(moods) && !usableMovieIds.isEmpty();
+        Map<Long, List<String>> genresByMovieId = needsLabels
+                ? namesByMovieId(movieGenreRepository.findGenreLabels(usableMovieIds))
+                : Map.of();
+        Map<Long, List<String>> keywordsByMovieId = needsLabels
+                ? namesByMovieId(movieKeywordRepository.findKeywordLabels(usableMovieIds))
+                : Map.of();
+        List<CatalogRecommendation> unranked = usableMovies.stream()
+                .map(movie -> {
+                    List<String> genres = genresByMovieId.getOrDefault(movie.getId(), List.of());
+                    double moodMatch = recommendationScorer.moodMatchScore(
+                            moods,
+                            genres,
+                            keywordsByMovieId.getOrDefault(movie.getId(), List.of()),
+                            movie.getOverview()
+                    );
+                    return new CatalogRecommendation(movie, genres, 0.0, moodMatch, false, null, List.of());
+                })
+                .toList();
+
+        List<CatalogRecommendation> eligible = selectEligible(
+                unranked, moods, runtimePreference, releaseEras, limit, context.sessionSeenMovieIds()
+        );
+
+        Set<Long> ineligibleMovieIds = catalog.stream()
+                .map(Movie::getId)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
+        eligible.forEach(recommendation -> ineligibleMovieIds.remove(recommendation.movie().getId()));
+
+        return new CatalogEligibility(
+                ineligibleMovieIds,
+                findClosestMatches(eligible, moods, runtimePreference, limit)
+        );
+    }
+
+    private Map<Long, List<String>> namesByMovieId(List<MovieLabel> labels) {
+        return labels.stream().collect(Collectors.groupingBy(
+                MovieLabel::movieId,
+                Collectors.mapping(MovieLabel::name, Collectors.toList())
+        ));
+    }
+
+    /**
+     * Picks the strictest tier that still has enough films not shown in this
+     * session. Without that, "Try another mix" would cycle through a small
+     * top tier although the next acceptable tier has fresh films. It only
+     * relaxes to films that still match a requested mood, and never gives up
+     * the requested runtime for freshness.
+     */
+    private List<CatalogRecommendation> selectEligible(
+            List<CatalogRecommendation> usable,
+            Set<SoloMood> moods,
+            RuntimePreference runtimePreference,
+            Set<ReleaseEra> releaseEras,
+            int limit,
+            Set<Long> sessionSeenMovieIds
+    ) {
+        List<CatalogRecommendation> inEra = applyReleaseEraGate(usable, releaseEras);
+        List<CatalogRecommendation> all = applyRuntimeIntentGate(
+                applyMoodIntentGate(inEra, moods, limit), runtimePreference, limit
+        );
+        if (sessionSeenMovieIds.isEmpty()) {
+            return all;
+        }
+
+        List<CatalogRecommendation> unseen = applyRuntimeIntentGate(
+                applyMoodIntentGate(
+                        inEra.stream()
+                                .filter(recommendation -> !sessionSeenMovieIds.contains(recommendation.movie().getId()))
+                                .toList(),
+                        moods,
+                        limit
+                ),
+                runtimePreference,
+                limit
+        );
+        boolean keepsMood = !recommendationScorer.hasMoodIntent(moods)
+                || unseen.stream().allMatch(recommendation -> recommendation.moodMatch() > 0.0);
+        boolean keepsRuntime = matchesRuntime(unseen, runtimePreference) || !matchesRuntime(all, runtimePreference);
+        return unseen.size() >= limit && keepsMood && keepsRuntime ? unseen : all;
+    }
+
+    private boolean matchesRuntime(List<CatalogRecommendation> recommendations, RuntimePreference runtimePreference) {
+        return runtimePreference == RuntimePreference.ANY || recommendations.stream()
+                .allMatch(recommendation -> runtimePreference.score(recommendation.movie().getRuntime()) >= 0.95);
+    }
+
+    /**
+     * When a gate falls back to a looser tier, the films that met the stricter
+     * one number fewer than the limit. They are the best answers available.
+     */
+    private List<Movie> findClosestMatches(
+            List<CatalogRecommendation> eligible,
+            Set<SoloMood> moods,
+            RuntimePreference runtimePreference,
+            int limit
+    ) {
+        LinkedHashSet<Movie> closestMatches = new LinkedHashSet<>();
+        if (recommendationScorer.hasMoodIntent(moods)) {
+            double loosestMatch = eligible.stream()
+                    .mapToDouble(CatalogRecommendation::moodMatch)
+                    .min()
+                    .orElse(0.0);
+            List<Movie> strongerMoodMatches = eligible.stream()
+                    .filter(recommendation -> recommendation.moodMatch() > loosestMatch + 1e-9)
+                    .map(CatalogRecommendation::movie)
+                    .toList();
+            if (strongerMoodMatches.size() < limit) {
+                closestMatches.addAll(strongerMoodMatches);
+            }
+        }
+        if (runtimePreference != RuntimePreference.ANY) {
+            List<Movie> runtimeMatches = eligible.stream()
+                    .map(CatalogRecommendation::movie)
+                    .filter(movie -> runtimePreference.score(movie.getRuntime()) >= 0.95)
+                    .toList();
+            if (runtimeMatches.size() < limit) {
+                closestMatches.addAll(runtimeMatches);
+            }
+        }
+        return List.copyOf(closestMatches);
     }
 
     /**
@@ -590,6 +801,20 @@ public class RecommendationService {
             UserTasteProfile tasteProfile,
             int limit
     ) {
+        return applySessionRotation(baselineResult, rankedCandidates, sessionSeenMovieIds, moods, runtimePreference,
+                tasteProfile, recommendation -> intentAwareScore(recommendation, moods), limit);
+    }
+
+    private List<CatalogRecommendation> applySessionRotation(
+            List<CatalogRecommendation> baselineResult,
+            List<CatalogRecommendation> rankedCandidates,
+            Set<Long> sessionSeenMovieIds,
+            Set<SoloMood> moods,
+            RuntimePreference runtimePreference,
+            UserTasteProfile tasteProfile,
+            ToDoubleFunction<CatalogRecommendation> scoreOf,
+            int limit
+    ) {
         if (baselineResult == null || baselineResult.isEmpty()
                 || sessionSeenMovieIds == null || sessionSeenMovieIds.isEmpty()) {
             return baselineResult == null ? List.of() : List.copyOf(baselineResult);
@@ -603,10 +828,13 @@ public class RecommendationService {
         }
         List<CatalogRecommendation> result;
         if (unseenCandidates.size() >= limit) {
-            result = new ArrayList<>(rerankCatalogSubset(unseenCandidates, moods, tasteProfile, limit));
+            result = new ArrayList<>(rerankCatalogSubset(
+                    unseenCandidates, scoreOf, tasteProfile, limit));
         } else {
             result = new ArrayList<>(
-                    rerankCatalogSubset(unseenCandidates, moods, tasteProfile, unseenCandidates.size())
+                    rerankCatalogSubset(
+                            unseenCandidates, scoreOf, tasteProfile,
+                            unseenCandidates.size())
             );
         }
         Set<Long> selectedIds = result.stream()
@@ -666,7 +894,7 @@ public class RecommendationService {
     private List<CatalogRecommendation> preserveBaselineFloor(
             List<CatalogRecommendation> rotated,
             List<CatalogRecommendation> baseline,
-            java.util.function.ToDoubleFunction<CatalogRecommendation> qualityOf
+            ToDoubleFunction<CatalogRecommendation> qualityOf
     ) {
         if (rotated.isEmpty() || baseline.isEmpty()) {
             return List.copyOf(rotated);
@@ -712,7 +940,7 @@ public class RecommendationService {
 
     private List<CatalogRecommendation> rerankCatalogSubset(
             List<CatalogRecommendation> candidates,
-            Set<SoloMood> moods,
+            ToDoubleFunction<CatalogRecommendation> scoreOf,
             UserTasteProfile tasteProfile,
             int limit
     ) {
@@ -726,7 +954,7 @@ public class RecommendationService {
         List<CatalogRecommendation> diverse = recommendationScorer.rerankForDiversity(
                 candidates,
                 poolSize,
-                recommendation -> intentAwareScore(recommendation, moods),
+                scoreOf,
                 CatalogRecommendation::genres
         );
         if (tasteProfile == null || tasteProfile.positiveGenreWeights().isEmpty()) {
@@ -735,7 +963,7 @@ public class RecommendationService {
         return recommendationScorer.rerankForCalibration(
                 diverse,
                 limit,
-                recommendation -> intentAwareScore(recommendation, moods),
+                scoreOf,
                 CatalogRecommendation::genres,
                 tasteProfile.positiveGenreWeights()
         );
@@ -776,14 +1004,14 @@ public class RecommendationService {
         // Keep the strongest coverage tier that can still fill the request,
         // but never pad a multi-mood shortlist with a weak match. One mood
         // retains the graceful catalog fallback, two require at least one,
-        // and an exact three-mood request requires all three. Broader blends
-        // are exploratory rather than conjunctive, so they require at least
-        // 60% coverage. Returning fewer strong picks is still preferable to
-        // claiming that a one- or two-mood film satisfies a five-mood blend.
+        // and three require at least two, because few films carry all three.
+        // Broader blends require at least 60% coverage. Returning fewer strong
+        // picks is still preferable to claiming that a one- or two-mood film
+        // satisfies a five-mood blend.
         int minimumCoveredMoodCount = switch (requestedMoodCount) {
             case 1 -> 0;
             case 2 -> 1;
-            case 3 -> 3;
+            case 3 -> 2;
             default -> (int) Math.ceil(requestedMoodCount * 0.60);
         };
         for (int coveredMoodCount = requestedMoodCount;

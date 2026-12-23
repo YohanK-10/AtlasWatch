@@ -22,7 +22,7 @@ function getHomepageErrorCopy(error: unknown) {
     return {
       title: "Trending movies are temporarily unavailable",
       description:
-        "The backend responded, but it hit an internal error while loading the trending feed. Try again in a moment.",
+        "Something behind the trending feed isn't responding. Try again in a moment.",
     };
   }
 
@@ -35,6 +35,7 @@ function getHomepageErrorCopy(error: unknown) {
 
 export default function HomePage() {
   const [trending, setTrending] = useState<TmdbMovie[]>([]);
+  const [fromSavedFilms, setFromSavedFilms] = useState(false);
   const [heroIdx, setHeroIdx] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
@@ -47,6 +48,7 @@ export default function HomePage() {
     try {
       const data = await getTrending();
       setTrending(data.results ?? []);
+      setFromSavedFilms(data.fromSavedFilms ?? false);
       setHeroIdx(0);
     } catch (loadError) {
       setTrending([]);
@@ -118,7 +120,7 @@ export default function HomePage() {
             <div className="grid min-h-[430px] gap-8 lg:min-h-[540px] lg:grid-cols-[1.05fr,0.95fr] lg:items-stretch">
               <div className="relative z-10 flex flex-col justify-end px-5 py-6 sm:px-8 sm:py-8 lg:px-10 lg:py-10">
                 <div className="app-pill mb-4 w-fit border-amber-400/20 bg-amber-400/10 text-amber-100">
-                  Trending today
+                  {fromSavedFilms ? "Popular film" : "Trending today"}
                 </div>
                 <h1 className="app-title max-w-3xl">{hero.title}</h1>
 
@@ -203,9 +205,11 @@ export default function HomePage() {
       <section className="app-page">
         <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <h2 className="app-section-title">Trending today</h2>
+            <h2 className="app-section-title">{fromSavedFilms ? "Popular films" : "Trending today"}</h2>
             <p className="app-copy-muted mt-2 max-w-2xl text-sm">
-              Fresh titles from TMDB, ready to open, review, and add to your watchlist.
+              {fromSavedFilms
+                ? "Today's trending list isn't available right now, so these are popular films we already know."
+                : "Fresh titles from TMDB, ready to open, review, and add to your watchlist."}
             </p>
           </div>
           <button type="button" onClick={() => void loadTrending()} className="btn-secondary w-fit">

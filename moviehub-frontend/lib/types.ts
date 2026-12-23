@@ -54,6 +54,8 @@ export interface SearchResponse {
   results: TmdbMovie[];
   total_pages: number;
   total_results: number;
+  /** TMDB was unavailable, so these films came from our own database. */
+  fromSavedFilms?: boolean;
 }
 
 export interface TmdbMovie {

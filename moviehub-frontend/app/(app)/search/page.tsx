@@ -30,7 +30,7 @@ function getSearchErrorCopy(error: unknown) {
     return {
       title: "Search is temporarily unavailable",
       description:
-        "The backend responded with an internal error while loading search results. Give it another try in a moment.",
+        "Our film data source isn't responding, and none of the films we already know match. Give it another try in a moment.",
     };
   }
 
@@ -51,6 +51,7 @@ function SearchContent() {
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [totalResults, setTotalResults] = useState(0);
+  const [fromSavedFilms, setFromSavedFilms] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [retryToken, setRetryToken] = useState(0);
@@ -77,6 +78,7 @@ function SearchContent() {
       .then((data) => {
         if (!active) return;
         setResults(data.results ?? []);
+        setFromSavedFilms(data.fromSavedFilms ?? false);
         setTotalPages(Math.max(1, data.total_pages ?? 1));
         setTotalResults(data.total_results ?? data.results?.length ?? 0);
       })
@@ -128,7 +130,9 @@ function SearchContent() {
           <p className="app-copy-muted mt-2 text-sm">
             {loading
               ? "Searching TMDB and your cached movie catalog..."
-              : `${totalResults} result${totalResults === 1 ? "" : "s"} found`}
+              : fromSavedFilms
+                ? "Full search isn't available right now. These are matches among the films we already know."
+                : `${totalResults} result${totalResults === 1 ? "" : "s"} found`}
           </p>
         </div>
 

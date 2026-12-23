@@ -48,8 +48,11 @@ public class AuthController {
     }
 
     @PostMapping("/register")
-    public ResponseEntity<UserResponseDto> register(@Valid @RequestBody RegisterUserDto registerUserDto) {
-        User registerUser = authenticationService.signUp(registerUserDto);
+    public ResponseEntity<UserResponseDto> register(
+            @Valid @RequestBody RegisterUserDto registerUserDto,
+            HttpServletRequest request
+    ) {
+        User registerUser = authenticationService.signUp(registerUserDto, request.getRemoteAddr());
         return ResponseEntity.status(HttpStatus.CREATED).body(UserResponseDto.fromUser(registerUser));
     }
 
@@ -58,7 +61,7 @@ public class AuthController {
             @Valid @RequestBody LoginUserDto loginUserDto,
             HttpServletRequest request
     ) throws NoSuchAlgorithmException, InvalidKeySpecException {
-        User loggedUser = authenticationService.authenticate(loginUserDto);
+        User loggedUser = authenticationService.authenticate(loginUserDto, request.getRemoteAddr());
         String jwtToken = jwtService.generateToken(loggedUser);
         RefreshToken refreshToken = refreshTokenService.createRefreshToken(loggedUser);
 
@@ -87,14 +90,14 @@ public class AuthController {
     }
 
     @PostMapping("/resend")
-    public ResponseEntity<?> resendVerify(@Valid @RequestBody EmailOnlyDto emailOnlyDto) {
-        authenticationService.resendVerificationCode(emailOnlyDto.getEmail());
+    public ResponseEntity<?> resendVerify(@Valid @RequestBody EmailOnlyDto emailOnlyDto, HttpServletRequest request) {
+        authenticationService.resendVerificationCode(emailOnlyDto.getEmail(), request.getRemoteAddr());
         return ResponseEntity.ok("Verification code resent successfully!");
     }
 
     @PostMapping("/password-reset/request")
-    public ResponseEntity<?> requestPasswordReset(@Valid @RequestBody EmailOnlyDto emailOnlyDto) {
-        authenticationService.requestPasswordReset(emailOnlyDto.getEmail());
+    public ResponseEntity<?> requestPasswordReset(@Valid @RequestBody EmailOnlyDto emailOnlyDto, HttpServletRequest request) {
+        authenticationService.requestPasswordReset(emailOnlyDto.getEmail(), request.getRemoteAddr());
         return ResponseEntity.ok("If an account exists for that email, a password reset code has been sent.");
     }
 

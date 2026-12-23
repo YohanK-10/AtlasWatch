@@ -223,10 +223,15 @@ export default function PickForMePage() {
   const [sessionStateReady, setSessionStateReady] = useState(false);
   const skipRestoredAutoLoad = useRef(false);
   const sessionSeenTmdbIds = useRef<number[]>([]);
+  const latestRequestId = useRef(0);
+  // One token per visit, so a new visit starts with a different list.
+  const visitToken = useRef<string | undefined>(undefined);
   const deferredSeedMovieInput = useDeferredValue(seedMovieInput);
   const seedTmdbIds = useMemo(() => parseSeedTmdbIds(deferredSeedMovieInput), [deferredSeedMovieInput]);
 
   useEffect(() => {
+    // Answers still in flight belong to the previous sign-in state.
+    latestRequestId.current += 1;
     const persisted = readPersistedState(isAuthenticated);
     if (persisted) {
       setSelectedMoods(persisted.selectedMoods);
@@ -241,6 +246,8 @@ export default function PickForMePage() {
       sessionSeenTmdbIds.current = persisted.seenTmdbIds;
       setLoading(false);
       skipRestoredAutoLoad.current = true;
+    } else {
+      sessionSeenTmdbIds.current = [];
     }
     setSessionStateReady(true);
   }, [isAuthenticated]);
@@ -307,6 +314,7 @@ export default function PickForMePage() {
       refreshToken?: string;
       seenTmdbIds?: number[];
     }) => {
+      const requestId = ++latestRequestId.current;
       setLoading(true);
       setError(null);
 
@@ -327,6 +335,8 @@ export default function PickForMePage() {
         const data = isAuthenticated
           ? await getRecommendations(request)
           : await getColdStartRecommendations(request);
+        // A newer request has started, so these films must not be shown or counted as seen.
+        if (requestId !== latestRequestId.current) return;
         const nextSeenTmdbIds = Array.from(new Set([
           ...(request.seenTmdbIds ?? []),
           ...data.map((recommendation) => recommendation.tmdbId),
@@ -348,6 +358,7 @@ export default function PickForMePage() {
         });
         setFeedback(null);
       } catch (loadError) {
+        if (requestId !== latestRequestId.current) return;
         setResults([]);
         setError(loadError);
         setFeedback({
@@ -356,7 +367,7 @@ export default function PickForMePage() {
           message: getErrorMessage(loadError, "AtlasWatch couldn't finish building your shortlist."),
         });
       } finally {
-        setLoading(false);
+        if (requestId === latestRequestId.current) setLoading(false);
       }
     },
     [isAuthenticated, limit, runtimePreference, seedMovieInput, seedTmdbIds, selectedMoods, selectedReleaseEras, starterGenres, starterKeywords]
@@ -364,6 +375,9 @@ export default function PickForMePage() {
 
   useEffect(() => {
     if (!sessionStateReady) return;
+    // This effect runs again once the deferred seed text catches up. Loading or using up
+    // the restore flag before then would replace a restored shortlist.
+    if (deferredSeedMovieInput !== seedMovieInput) return;
     if (skipRestoredAutoLoad.current) {
       skipRestoredAutoLoad.current = false;
       return;
@@ -377,9 +391,10 @@ export default function PickForMePage() {
       starterKeywords,
       seedTmdbIds,
       seedMovieInput,
-      seenTmdbIds: [],
+      refreshToken: (visitToken.current ??= createRefreshToken()),
+      seenTmdbIds: sessionSeenTmdbIds.current,
     });
-  }, [isAuthenticated, limit, loadRecommendations, runtimePreference, seedMovieInput, seedTmdbIds, selectedMoods, selectedReleaseEras, sessionStateReady, starterGenres, starterKeywords]);
+  }, [deferredSeedMovieInput, isAuthenticated, limit, loadRecommendations, runtimePreference, seedMovieInput, seedTmdbIds, selectedMoods, selectedReleaseEras, sessionStateReady, starterGenres, starterKeywords]);
 
   useEffect(() => {
     if (!feedback) return;
@@ -397,7 +412,9 @@ export default function PickForMePage() {
     setSeedMovieInput("");
     setLastRefreshToken(undefined);
     sessionSeenTmdbIds.current = [];
+    visitToken.current = createRefreshToken();
     void loadRecommendations({
+      refreshToken: visitToken.current,
       moods: ["any"],
       runtimePreference: "any",
       releaseEras: ["any"],
@@ -637,6 +654,9 @@ export default function PickForMePage() {
             <div>
               <p className="text-sm font-semibold text-white">1. What kind of vibe are you after?</p>
               <p className="mt-2 text-sm text-slate-400">Choose one or more. AtlasWatch will blend them together.</p>
+              <p className="mt-1 text-xs text-slate-400">
+                Moods are matched by each film&apos;s genres, keywords and plot summary, so some films will be missed or feel off.
+              </p>
               <div className="mt-4 flex flex-wrap gap-2">
                 {MOOD_OPTIONS.map((option) => (
                   <button
