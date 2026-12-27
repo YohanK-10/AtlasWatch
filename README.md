@@ -24,6 +24,7 @@ It is a personal full-stack project built with Spring Boot, Next.js, PostgreSQL 
 ### Known limits
 
 - Moods are matched by keywords in a film's description, not by meaning, so some matches are wrong.
+- Narrow answers, such as a mood with one decade and a length, can give fewer than five films or none. The app says so instead of adding films that don't match.
 - The collaborative model is one signal of several. It knows none of the 371 films from the 2020s in the test catalog, so it has no effect for someone who has rated only recent films. It also doesn't learn from AtlasWatch users.
 - The app depends on TMDB for trending films, search and films it hasn't stored yet.
 - The website has no automated tests of its own. The tests cover the backend.

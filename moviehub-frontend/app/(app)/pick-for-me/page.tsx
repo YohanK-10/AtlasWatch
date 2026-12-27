@@ -290,16 +290,24 @@ export default function PickForMePage() {
   }, [activeMoods, activeReleaseEras, activeRuntime]);
 
   const resultSummary = useMemo(() => {
+    if (loading) {
+      return `Looking for films for ${selectionSummary}.`;
+    }
+
+    if (error) {
+      return "We couldn't load a shortlist.";
+    }
+
     if (results.length === 0) {
-      return `AtlasWatch is still looking for strong candidates for ${selectionSummary}.`;
+      return `AtlasWatch found no films that fit ${selectionSummary}.`;
     }
 
     if (results.length === limit) {
       return `AtlasWatch found the full ${limit}-pick shortlist for ${selectionSummary}.`;
     }
 
-    return `AtlasWatch found ${results.length} pick${results.length === 1 ? "" : "s"} for ${selectionSummary}.`;
-  }, [limit, results.length, selectionSummary]);
+    return `AtlasWatch found only ${results.length} film${results.length === 1 ? " that fits" : "s that fit"} ${selectionSummary}. We'd rather show fewer than add films that don't match. For more, try another length or decade.`;
+  }, [error, limit, loading, results.length, selectionSummary]);
 
   const loadRecommendations = useCallback(
     async (options?: {
@@ -852,8 +860,8 @@ export default function PickForMePage() {
         </section>
       ) : results.length === 0 ? (
         <StatusPanel
-          title="No strong matches for this filter mix yet"
-          description={`AtlasWatch could not find a confident shortlist for ${selectionSummary}. Try broadening the vibe mix, loosening the runtime lens, or resetting the filters for a wider pass.`}
+          title="No films fit all of your answers"
+          description={`AtlasWatch found nothing for ${selectionSummary}, and we'd rather say so than show films that don't match. Try another decade or length, or another vibe.`}
           actionLabel="Reset filters"
           onAction={resetFilters}
           secondaryLabel={isAuthenticated ? "Browse movies" : "Sign in"}
@@ -869,7 +877,9 @@ export default function PickForMePage() {
                   {results.length} pick{results.length === 1 ? "" : "s"} for {selectionSummary}
                 </h2>
                 <p className="app-copy-muted mt-2 text-sm">
-                  {isAuthenticated
+                  {results.length < limit
+                    ? resultSummary
+                    : isAuthenticated
                     ? "These results are ranked using the wider catalog plus your ratings, reviews, and watchlist signals."
                     : activeStarterGenres.length > 0 || activeStarterKeywords.length > 0 || seedTmdbIds.length > 0
                       ? "These results come from the wider catalog, guided by your starter genres, themes, and seed-movie hints."

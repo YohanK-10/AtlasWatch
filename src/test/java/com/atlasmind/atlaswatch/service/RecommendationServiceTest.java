@@ -541,8 +541,9 @@ class RecommendationServiceTest {
 
         List<RecommendationResponseDto> results = recommendationService.getRecommendations(user, request);
 
-        assertEquals(4, results.size());
-        assertTrue(results.stream().noneMatch(result -> result.getTmdbId() == 112));
+        // Four were asked for, but the only other film is a drama, which is not tense.
+        assertEquals(Set.of(110, 111, 114),
+                results.stream().map(RecommendationResponseDto::getTmdbId).collect(java.util.stream.Collectors.toSet()));
         assertTrue(results.stream().anyMatch(result -> result.isOnWatchlist()
                 && "PLAN_TO_WATCH".equals(result.getWatchlistStatus())));
         assertTrue(results.stream().flatMap(result -> result.getReasons().stream())

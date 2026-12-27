@@ -201,6 +201,27 @@ class PickForMeCatalogBehaviourTest {
     }
 
     @Test
+    void narrowRequestsAreLeftShortRatherThanFilledWithFilmsThatMissTheMood() {
+        int shortLists = 0;
+        for (SoloMood mood : SoloMood.values()) {
+            if (mood == SoloMood.ANY) {
+                continue;
+            }
+            for (String era : List.of("pre-1980", "1980s", "2010s")) {
+                for (String runtime : List.of("short", "long")) {
+                    String name = mood + ", " + era + ", " + runtime;
+                    long matching = countMatching(List.of(requestName(mood)), runtime, era);
+                    List<RecommendationEvaluationRun.Item> picks = pick(List.of(requestName(mood)), runtime, era, "mix-a");
+                    assertEquals(Math.min(LIMIT, matching), picks.size(), name);
+                    assertTrue(picks.stream().allMatch(item -> item.moodCoverage() == 1.0), name);
+                    shortLists += matching < LIMIT ? 1 : 0;
+                }
+            }
+        }
+        assertTrue(shortLists > 0, "The catalog should contain at least one such request");
+    }
+
+    @Test
     void freshVisitsStartWithDifferentFilmsForEveryMood() {
         for (SoloMood mood : SoloMood.values()) {
             Set<Set<Long>> lists = new HashSet<>();
@@ -348,13 +369,13 @@ class PickForMeCatalogBehaviourTest {
         return items.stream().map(RecommendationEvaluationRun.Item::movieId).toList();
     }
 
-    /** Films the rules allow: one mood always falls back to the wider catalog. */
+    /** Films the rules allow: one that misses the mood never counts. */
     private long countMatching(List<String> moodNames, String runtime, String era) {
         Set<SoloMood> moods = SoloMood.from(moodNames, null);
         RuntimePreference runtimePreference = RuntimePreference.from(runtime);
         Set<ReleaseEra> eras = ReleaseEra.from(List.of(era));
         int required = switch (moods.size()) {
-            case 1 -> 0;
+            case 1 -> moods.contains(SoloMood.ANY) ? 0 : 1;
             case 2 -> 1;
             case 3 -> 2;
             default -> (int) Math.ceil(moods.size() * 0.6);

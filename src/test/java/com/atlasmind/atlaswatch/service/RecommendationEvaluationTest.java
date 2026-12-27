@@ -1,5 +1,6 @@
 package com.atlasmind.atlaswatch.service;
 
+import com.atlasmind.atlaswatch.repository.MovieLabel;
 import com.atlasmind.atlaswatch.config.RecommendationScoringProperties;
 import com.atlasmind.atlaswatch.dto.request.RecommendationRequestDto;
 import com.atlasmind.atlaswatch.dto.response.RecommendationResponseDto;
@@ -142,22 +143,23 @@ class RecommendationEvaluationTest {
     @Test
     void coldStartEvaluationProducesRecommendationsWithoutUserHistory() {
         RecommendationRequestDto tenseRequest = new RecommendationRequestDto(List.of("tense"), "any", 5);
-        RecommendationRequestDto comfortingRequest = new RecommendationRequestDto(List.of("comforting"), "any", 5);
+        // Funny is matched by genre. These test films have no keywords, which Comforting would need.
+        RecommendationRequestDto funnyRequest = new RecommendationRequestDto(List.of("funny"), "any", 5);
 
         List<RecommendationResponseDto> tenseResults =
                 recommendationService.getColdStartRecommendations(tenseRequest);
-        List<RecommendationResponseDto> comfortingResults =
-                recommendationService.getColdStartRecommendations(comfortingRequest);
+        List<RecommendationResponseDto> funnyResults =
+                recommendationService.getColdStartRecommendations(funnyRequest);
 
         assertFalse(tenseResults.isEmpty(), "tense cold-start should return results");
-        assertFalse(comfortingResults.isEmpty(), "comforting cold-start should return results");
+        assertFalse(funnyResults.isEmpty(), "funny cold-start should return results");
 
         // Different moods should produce at least partially different lists
         Set<Integer> tenseIds = tenseResults.stream()
                 .map(RecommendationResponseDto::getTmdbId).collect(Collectors.toSet());
-        Set<Integer> comfortingIds = comfortingResults.stream()
+        Set<Integer> funnyIds = funnyResults.stream()
                 .map(RecommendationResponseDto::getTmdbId).collect(Collectors.toSet());
-        assertNotEquals(tenseIds, comfortingIds,
+        assertNotEquals(tenseIds, funnyIds,
                 "different moods should produce at least partially different results");
     }
 
@@ -424,6 +426,15 @@ class RecommendationEvaluationTest {
             Collection<Long> movieIds = inv.getArgument(0);
             return allMovieGenres.stream()
                     .filter(mg -> movieIds.contains(mg.getMovie().getId()))
+                    .toList();
+        });
+
+        // Without this the mood filter sees no genres, so no film can match by genre.
+        lenient().when(movieGenreRepository.findGenreLabels(anyCollection())).thenAnswer(inv -> {
+            Collection<Long> movieIds = inv.getArgument(0);
+            return allMovieGenres.stream()
+                    .filter(mg -> movieIds.contains(mg.getMovie().getId()))
+                    .map(mg -> new MovieLabel(mg.getMovie().getId(), mg.getGenre().getName()))
                     .toList();
         });
 

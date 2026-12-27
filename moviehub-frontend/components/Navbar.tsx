@@ -8,10 +8,10 @@ import { logout } from "@/lib/api";
 const PUBLIC_NAV_LINKS = [
   { href: "/homepage", label: "Home" },
   { href: "/search", label: "Search" },
+  { href: "/pick-for-me", label: "Pick for me" },
 ];
 
 const PRIVATE_NAV_LINKS = [
-  { href: "/pick-for-me", label: "Pick for me" },
   { href: "/watchlist", label: "Watchlist" },
 ];
 

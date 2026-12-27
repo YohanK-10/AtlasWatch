@@ -27,7 +27,7 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class RecommendationService {
 
-    private static final String RECOMMENDATION_ALGORITHM_VERSION = "v18-varied-first-list";
+    private static final String RECOMMENDATION_ALGORITHM_VERSION = "v19-mood-always-required";
     private static final String PIPELINE_DURATION_METRIC = "recommendation.pipeline.duration";
     private static final String PIPELINE_STAGE_DURATION_METRIC = "recommendation.pipeline.stage.duration";
 
@@ -709,9 +709,8 @@ public class RecommendationService {
     /**
      * Picks the strictest tier that still has enough films not shown in this
      * session. Without that, "Try another mix" would cycle through a small
-     * top tier although the next acceptable tier has fresh films. It only
-     * relaxes to films that still match a requested mood, and never gives up
-     * the requested runtime for freshness.
+     * top tier although the next acceptable tier has fresh films. It never
+     * gives up the requested runtime for freshness.
      */
     private List<CatalogRecommendation> selectEligible(
             List<CatalogRecommendation> usable,
@@ -740,10 +739,8 @@ public class RecommendationService {
                 runtimePreference,
                 limit
         );
-        boolean keepsMood = !recommendationScorer.hasMoodIntent(moods)
-                || unseen.stream().allMatch(recommendation -> recommendation.moodMatch() > 0.0);
         boolean keepsRuntime = matchesRuntime(unseen, runtimePreference) || !matchesRuntime(all, runtimePreference);
-        return unseen.size() >= limit && keepsMood && keepsRuntime ? unseen : all;
+        return unseen.size() >= limit && keepsRuntime ? unseen : all;
     }
 
     private boolean matchesRuntime(List<CatalogRecommendation> recommendations, RuntimePreference runtimePreference) {
@@ -1002,20 +999,19 @@ public class RecommendationService {
                 .count();
 
         // Keep the strongest coverage tier that can still fill the request,
-        // but never pad a multi-mood shortlist with a weak match. One mood
-        // retains the graceful catalog fallback, two require at least one,
-        // and three require at least two, because few films carry all three.
+        // but never pad the shortlist with a weak match. One or two moods
+        // require at least one match, and three require at least two, because
+        // few films carry all three.
         // Broader blends require at least 60% coverage. Returning fewer strong
         // picks is still preferable to claiming that a one- or two-mood film
         // satisfies a five-mood blend.
         int minimumCoveredMoodCount = switch (requestedMoodCount) {
-            case 1 -> 0;
-            case 2 -> 1;
+            case 1, 2 -> 1;
             case 3 -> 2;
             default -> (int) Math.ceil(requestedMoodCount * 0.60);
         };
         for (int coveredMoodCount = requestedMoodCount;
-             coveredMoodCount >= Math.max(1, minimumCoveredMoodCount);
+             coveredMoodCount >= minimumCoveredMoodCount;
              coveredMoodCount--) {
             double minimumCoverage = (double) coveredMoodCount / requestedMoodCount;
             List<CatalogRecommendation> coverageTier = recommendations.stream()
@@ -1026,9 +1022,6 @@ public class RecommendationService {
             }
         }
 
-        if (minimumCoveredMoodCount == 0) {
-            return recommendations;
-        }
         double minimumCoverage = (double) minimumCoveredMoodCount / requestedMoodCount;
         return recommendations.stream()
                 .filter(recommendation -> recommendation.moodMatch() + 1e-9 >= minimumCoverage)
