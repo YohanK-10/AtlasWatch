@@ -77,7 +77,8 @@ class RecommendationEvaluationTest {
         recommendationService = new RecommendationService(
                 watchlistRepository, reviewRepository, movieGenreRepository, movieKeywordRepository, movieRepository,
                 recommendationImpressionRepository, catalogIngestionService, userTasteProfileService,
-                scorer, reasonBuilder, candidateRetriever, collaborativeSimilarityService,
+                scorer, reasonBuilder, candidateRetriever, new RecommendationCatalog(movieRepository, movieGenreRepository, movieKeywordRepository),
+                collaborativeSimilarityService,
                 cacheManager, new SimpleMeterRegistry());
 
         createGenres();

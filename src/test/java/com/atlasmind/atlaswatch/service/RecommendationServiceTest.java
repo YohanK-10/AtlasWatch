@@ -84,6 +84,7 @@ class RecommendationServiceTest {
                 recommendationScorer,
                 recommendationReasonBuilder,
                 candidateRetriever,
+                new RecommendationCatalog(movieRepository, movieGenreRepository, movieKeywordRepository),
                 collaborativeSimilarityService,
                 cacheManager,
                 meterRegistry

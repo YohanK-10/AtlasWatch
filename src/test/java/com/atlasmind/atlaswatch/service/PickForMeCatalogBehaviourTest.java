@@ -129,6 +129,7 @@ class PickForMeCatalogBehaviourTest {
                         movieGenreRepository, movieKeywordRepository, movieRepository, scorer,
                         new ContentSimilarityService()
                 ),
+                new RecommendationCatalog(movieRepository, movieGenreRepository, movieKeywordRepository),
                 ratingsModel,
                 new NoOpCacheManager(),
                 new SimpleMeterRegistry()

@@ -16,6 +16,7 @@ public class RecommendationCacheInvalidationService {
     static final String USER_PROFILES_CACHE = "userProfiles";
 
     private final CacheManager cacheManager;
+    private final RecommendationCatalog recommendationCatalog;
 
     /**
      * Evict cached recommendations and the taste profile for a specific user.
@@ -36,6 +37,7 @@ public class RecommendationCacheInvalidationService {
      * change (e.g. catalog ingestion) makes all cached results potentially stale.
      */
     public void evictAll() {
+        recommendationCatalog.refreshSoon();
         evictCacheSilently(PERSONALIZED_RECOMMENDATIONS_CACHE);
         evictCacheSilently(COLD_START_RECOMMENDATIONS_CACHE);
         evictCacheSilently(USER_PROFILES_CACHE);

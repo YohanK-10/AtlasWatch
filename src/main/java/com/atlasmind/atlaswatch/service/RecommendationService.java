@@ -42,6 +42,7 @@ public class RecommendationService {
     private final RecommendationScorer recommendationScorer;
     private final RecommendationReasonBuilder recommendationReasonBuilder;
     private final CandidateRetriever candidateRetriever;
+    private final RecommendationCatalog recommendationCatalog;
     private final CollaborativeSimilarityService collaborativeSimilarityService;
     private final CacheManager cacheManager;
     private final MeterRegistry meterRegistry;
@@ -652,36 +653,16 @@ public class RecommendationService {
             return CatalogEligibility.UNRESTRICTED;
         }
 
-        List<Movie> catalog = movieRepository.findRecommendationReadyMovies(
-                RecommendationScorer.MIN_RECOMMENDATION_RATING
-        );
+        List<RecommendationCatalog.Film> catalog = recommendationCatalog.films();
         // Watched and suppressed films cannot be shown, so they must not count
         // towards a mood or runtime tier being large enough.
-        List<Movie> usableMovies = catalog.stream()
-                .filter(recommendationScorer::isRecommendationReady)
-                .filter(movie -> recommendationScorer.passesScoringHardFilters(movie, runtimePreference))
-                .filter(movie -> !context.watchedMovieIds().contains(movie.getId()))
-                .filter(movie -> !context.suppressedMovieIds().contains(movie.getId()))
-                .toList();
-        List<Long> usableMovieIds = usableMovies.stream().map(Movie::getId).toList();
-        boolean needsLabels = recommendationScorer.hasMoodIntent(moods) && !usableMovieIds.isEmpty();
-        Map<Long, List<String>> genresByMovieId = needsLabels
-                ? namesByMovieId(movieGenreRepository.findGenreLabels(usableMovieIds))
-                : Map.of();
-        Map<Long, List<String>> keywordsByMovieId = needsLabels
-                ? namesByMovieId(movieKeywordRepository.findKeywordLabels(usableMovieIds))
-                : Map.of();
-        List<CatalogRecommendation> unranked = usableMovies.stream()
-                .map(movie -> {
-                    List<String> genres = genresByMovieId.getOrDefault(movie.getId(), List.of());
-                    double moodMatch = recommendationScorer.moodMatchScore(
-                            moods,
-                            genres,
-                            keywordsByMovieId.getOrDefault(movie.getId(), List.of()),
-                            movie.getOverview()
-                    );
-                    return new CatalogRecommendation(movie, genres, 0.0, moodMatch, false, null, List.of());
-                })
+        List<CatalogRecommendation> unranked = catalog.stream()
+                .filter(film -> recommendationScorer.isRecommendationReady(film.movie()))
+                .filter(film -> recommendationScorer.passesScoringHardFilters(film.movie(), runtimePreference))
+                .filter(film -> !context.watchedMovieIds().contains(film.movie().getId()))
+                .filter(film -> !context.suppressedMovieIds().contains(film.movie().getId()))
+                .map(film -> new CatalogRecommendation(
+                        film.movie(), film.genres(), 0.0, film.moodMatch(moods), false, null, List.of()))
                 .toList();
 
         List<CatalogRecommendation> eligible = selectEligible(
@@ -689,7 +670,7 @@ public class RecommendationService {
         );
 
         Set<Long> ineligibleMovieIds = catalog.stream()
-                .map(Movie::getId)
+                .map(film -> film.movie().getId())
                 .collect(Collectors.toCollection(LinkedHashSet::new));
         eligible.forEach(recommendation -> ineligibleMovieIds.remove(recommendation.movie().getId()));
 
@@ -697,13 +678,6 @@ public class RecommendationService {
                 ineligibleMovieIds,
                 findClosestMatches(eligible, moods, runtimePreference, limit)
         );
-    }
-
-    private Map<Long, List<String>> namesByMovieId(List<MovieLabel> labels) {
-        return labels.stream().collect(Collectors.groupingBy(
-                MovieLabel::movieId,
-                Collectors.mapping(MovieLabel::name, Collectors.toList())
-        ));
     }
 
     /**
