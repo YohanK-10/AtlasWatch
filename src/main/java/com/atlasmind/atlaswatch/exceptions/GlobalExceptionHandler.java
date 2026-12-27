@@ -6,10 +6,15 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.time.LocalDateTime;
 import lombok.Builder;
 import lombok.extern.slf4j.Slf4j;
+import java.sql.SQLException;
+import org.springframework.core.NestedExceptionUtils;
+import org.springframework.dao.DataAccessException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.DisabledException;
@@ -18,6 +23,7 @@ import org.springframework.validation.BindException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.View;
 
 @RestControllerAdvice
@@ -107,8 +113,39 @@ public class GlobalExceptionHandler {
         return buildResponse(HttpStatus.BAD_REQUEST, extractValidationMessage(ex.getBindingResult().getFieldError()));
     }
 
+    @ExceptionHandler({HttpMessageNotReadableException.class, MethodArgumentTypeMismatchException.class})
+    public ResponseEntity<ErrorResponse> handleUnreadableRequest(Exception ex) {
+        return buildResponse(HttpStatus.BAD_REQUEST, "The request contains something we can't read.");
+    }
+
+    /** Two clicks deleted the same thing, and the other one won. */
+    @ExceptionHandler(ObjectOptimisticLockingFailureException.class)
+    public ResponseEntity<ErrorResponse> handleAlreadyChanged(ObjectOptimisticLockingFailureException ex) {
+        return buildResponse(HttpStatus.NOT_FOUND, "This was already changed or removed.");
+    }
+
+    @ExceptionHandler(DataAccessException.class)
+    public ResponseEntity<ErrorResponse> handleDatabaseError(DataAccessException ex) {
+        String sqlState = NestedExceptionUtils.getMostSpecificCause(ex) instanceof SQLException sql
+                ? sql.getSQLState() : null;
+        // Services check for duplicates first. Two requests at the same moment can both pass
+        // that check, and then the database refuses the second one.
+        if ("23505".equals(sqlState)) {
+            return buildResponse(HttpStatus.CONFLICT, "This was already saved.");
+        }
+        if ("22021".equals(sqlState)) {
+            return buildResponse(HttpStatus.BAD_REQUEST, "The text contains a character we can't store.");
+        }
+        return handleExceptions(ex);
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ErrorResponse> handleExceptions(Exception ex) {
+        // Spring's own errors know their status, such as 404 for an unknown address.
+        if (ex instanceof org.springframework.web.ErrorResponse known && known.getStatusCode().is4xxClientError()) {
+            HttpStatus status = HttpStatus.valueOf(known.getStatusCode().value());
+            return buildResponse(status, status.getReasonPhrase());
+        }
         log.error("Unhandled exception while processing request", ex);
         return buildResponse(
                 HttpStatus.INTERNAL_SERVER_ERROR,

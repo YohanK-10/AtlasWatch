@@ -16,6 +16,7 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.security.web.authentication.WebAuthenticationDetailsSource;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
@@ -67,8 +68,8 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         } catch (InvalidKeySpecException e) {
             response.sendError(HttpServletResponse.SC_UNAUTHORIZED, "Invalid key specification");
             return;
-        } catch (JwtException | IllegalArgumentException ex) {
-            // An expired or unreadable token means "signed out", not "reject everything".
+        } catch (JwtException | IllegalArgumentException | UsernameNotFoundException ex) {
+            // An expired or unreadable token, or one of a deleted account, means "signed out", not "reject everything".
             // Protected routes still answer 401; public routes and /auth/refresh must
             // keep working, or an expired token would block its own replacement.
             SecurityContextHolder.clearContext();

@@ -306,7 +306,8 @@ class CandidateRetriever {
         List<PreparedCandidate> rankedContentCandidates = contentSimilarityService.rankCandidates(
                 context.contentSimilaritySeeds(),
                 films.except(excludedMovieIds),
-                movie -> wordsOf(movie, films)
+                films.vocabulary(),
+                movie -> plotWordsOf(movie, films)
         );
 
         if (rankedContentCandidates.isEmpty()) {
@@ -391,13 +392,13 @@ class CandidateRetriever {
     }
 
     /** A film someone rated may be missing from the shared copy, for example when it has a low rating. */
-    private List<String> wordsOf(Movie movie, RecommendationCatalog.Films films) {
+    private PlotWords plotWordsOf(Movie movie, RecommendationCatalog.Films films) {
         RecommendationCatalog.Film film = films.byId().get(movie.getId());
-        return film != null
-                ? film.words()
-                : contentSimilarityService.tokenizeContent(
-                        movie.getOverview(),
-                        recommendationCatalog.featuresOf(List.of(movie.getId())).get(movie.getId()).keywords());
+        if (film != null) {
+            return film.plotWords();
+        }
+        List<String> keywords = recommendationCatalog.featuresOf(List.of(movie.getId())).get(movie.getId()).keywords();
+        return films.vocabulary().encode(contentSimilarityService.tokenizeContent(movie.getOverview(), keywords));
     }
 
     private long buildChannelSeed(String channelName, Long userId, String rotationKey) {

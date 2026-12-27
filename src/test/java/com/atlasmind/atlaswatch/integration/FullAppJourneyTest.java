@@ -358,6 +358,55 @@ class FullAppJourneyTest {
         assertEquals(films.size(), viewer.get("/api/watchlist").json().size());
     }
 
+    /** Nothing may be saved twice, and no click may look like a crash. */
+    @Test
+    void doubleClicksSaveOnceAndNeverLookLikeACrash() throws Exception {
+        TMDB_TITLES.put(900021, "Click Click");
+        Browser viewer = signedIn("dana");
+        viewer.openFilm(900021);
+
+        assertEquals(List.of(201, 409, 409, 409), clickAtOnce(viewer, "POST", "/api/reviews",
+                "{\"tmdbId\":900021,\"rating\":7}"));
+        assertEquals(List.of(201, 409, 409, 409), clickAtOnce(viewer, "POST", "/api/watchlist",
+                "{\"tmdbId\":900021}"));
+        String saved = "/api/watchlist/" + viewer.get("/api/watchlist").json().get(0).get("id").asLong();
+        assertEquals(List.of(204, 404, 404, 404), clickAtOnce(viewer, "DELETE", saved, null));
+
+        assertEquals(List.of(201, 409, 409, 409), clickAtOnce(new Browser(), "POST", "/auth/register",
+                "{\"username\":\"erin\",\"email\":\"erin@example.com\",\"password\":\"%s\"}".formatted(PASSWORD)));
+    }
+
+    @Test
+    void requestsNobodyShouldSendGetAClearAnswer() throws Exception {
+        Browser viewer = signedIn("fay");
+        Map<String, Integer> reads = Map.of(
+                "/api/no/such/page", 404,
+                "/api/movies/not-a-number", 400,
+                "/api/movies/search", 400,
+                "/api/movies/search?query=" + "a".repeat(201), 400,
+                "/api/movies/local-search?query=love&size=-1", 200,
+                "/api/movies/local-search?query=a%00b", 400,
+                "/auth/login", 405);
+        for (Map.Entry<String, Integer> read : reads.entrySet()) {
+            assertEquals(read.getValue(), viewer.get(read.getKey()).status(), read.getKey());
+        }
+        List<String> badReviews = List.of("{\"tmdbId\":", "", "{\"tmdbId\":1,\"rating\":\"great\"}");
+        for (String body : badReviews) {
+            assertEquals(400, viewer.post("/api/reviews", body).status(), body);
+        }
+        assertEquals(400, viewer.post("/api/recommendations", "{\"moods\":[null]}").status());
+    }
+
+    @Test
+    void theSignInOfADeletedAccountCountsAsSignedOut() throws Exception {
+        Browser gone = signedIn("gil");
+        database.update("DELETE FROM refresh_token WHERE user_id = (SELECT id FROM users WHERE username = 'gil')");
+        database.update("DELETE FROM users WHERE username = 'gil'");
+
+        assertEquals(401, gone.get("/api/watchlist").status());
+        assertEquals(200, gone.get("/api/movies/genres").status(), "Public pages keep working");
+    }
+
     @Test
     void changingAnAnswerChangesTheListForAGuest() throws Exception {
         Browser guest = new Browser();
@@ -371,6 +420,21 @@ class FullAppJourneyTest {
         JsonNode eighties = guest.get(guestMix("moods=any&releaseEras=1980s&refreshToken=a")).json();
         assertEquals(5, eighties.size());
         eighties.forEach(film -> assertTrue(film.get("releaseDate").asText().startsWith("198"), film.toString()));
+    }
+
+    private List<Integer> clickAtOnce(Browser browser, String method, String path, String body) throws Exception {
+        JsonNode token = browser.get("/auth/csrf").json();
+        ExecutorService clicks = Executors.newFixedThreadPool(4);
+        try {
+            List<Integer> statuses = new ArrayList<>();
+            Callable<Reply> click = () -> browser.send(method, path, body, token);
+            for (Future<Reply> reply : clicks.invokeAll(List.of(click, click, click, click))) {
+                statuses.add(reply.get().status());
+            }
+            return statuses.stream().sorted().toList();
+        } finally {
+            clicks.shutdownNow();
+        }
     }
 
     private Browser signedIn(String name) throws Exception {

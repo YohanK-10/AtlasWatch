@@ -40,6 +40,9 @@ public class MovieService {
 
     private static final int CACHE_HOURS = 24;
     private static final int SAVED_PAGE_SIZE = 20;
+    private static final int MAX_QUERY_LENGTH = 200;
+    /** TMDB refuses pages after this one. */
+    private static final int MAX_PAGE = 500;
 
     private final MovieRepository movieRepository;
     private final GenreRepository genreRepository;
@@ -80,7 +83,10 @@ public class MovieService {
 
     @Transactional
     public SearchResponseDto searchMovies(String query, int page) {
-        SearchResponseDto response = tmdbApiService.searchMovies(query, page);
+        if (query.length() > MAX_QUERY_LENGTH) {
+            throw new IllegalArgumentException("Please search for something shorter.");
+        }
+        SearchResponseDto response = tmdbApiService.searchMovies(query, clampPage(page));
 
         if (response != null && response.getResults() != null) {
             for (MovieDto dto : response.getResults()) {
@@ -92,7 +98,7 @@ public class MovieService {
     }
 
     private SearchResponseDto searchSavedFilms(String query, int page) {
-        int safePage = Math.max(1, page);
+        int safePage = clampPage(page);
         List<Movie> found = movieRepository.searchByFullText(
                 query, SAVED_PAGE_SIZE + 1, (safePage - 1) * SAVED_PAGE_SIZE);
         if (found.isEmpty() && safePage == 1) {
@@ -224,8 +230,8 @@ public class MovieService {
 
     @Transactional(readOnly = true)
     public List<MovieResponseDto> searchLocal(String query, int page, int size) {
-        int offset = (page - 1) * size;
-        List<Movie> movies = movieRepository.searchByFullText(query, size, offset);
+        int safeSize = Math.clamp(size, 1, 50);
+        List<Movie> movies = movieRepository.searchByFullText(query, safeSize, (clampPage(page) - 1) * safeSize);
 
         return movies.stream().map(movie -> {
             List<String> genreNames = movieGenreRepository.findByMovieId(movie.getId())
@@ -234,6 +240,10 @@ public class MovieService {
                     .toList();
             return MovieResponseDto.fromMovie(movie, genreNames);
         }).toList();
+    }
+
+    private static int clampPage(int page) {
+        return Math.clamp(page, 1, MAX_PAGE);
     }
 
     private boolean isFresh(Movie movie) {

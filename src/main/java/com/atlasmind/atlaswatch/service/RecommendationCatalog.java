@@ -43,8 +43,7 @@ class RecommendationCatalog {
     private final ReentrantLock loading = new ReentrantLock();
     private volatile Snapshot snapshot;
 
-    /** @param words the description and keywords, split up for comparing plots */
-    record Film(Movie movie, MovieSignalFeatures features, Set<SoloMood> moods, List<String> words) {
+    record Film(Movie movie, MovieSignalFeatures features, Set<SoloMood> moods, PlotWords plotWords) {
         double moodMatch(Set<SoloMood> requested) {
             long wanted = requested.stream().filter(mood -> mood != SoloMood.ANY).count();
             return wanted == 0 ? 0.0 : (double) requested.stream().filter(moods::contains).count() / wanted;
@@ -52,7 +51,13 @@ class RecommendationCatalog {
     }
 
     /** The same films in the orders the candidate channels need, sorted once per load. */
-    record Films(List<Film> all, List<Film> byPopularity, List<Film> byQuality, Map<Long, Film> byId) {
+    record Films(
+            List<Film> all,
+            List<Film> byPopularity,
+            List<Film> byQuality,
+            Map<Long, Film> byId,
+            PlotWords.Vocabulary vocabulary
+    ) {
         List<Movie> mostPopular(Set<Long> excludedIds, int limit) {
             return first(byPopularity, film -> film.movie().getPopularity() != null, excludedIds, limit);
         }
@@ -139,7 +144,8 @@ class RecommendationCatalog {
     }
 
     private Films load() {
-        List<Film> films = readFilms();
+        PlotWords.Vocabulary vocabulary = new PlotWords.Vocabulary();
+        List<Film> films = readFilms(vocabulary);
         // The database put films without a popularity first, so this does too.
         Comparator<Film> byPopularity = Comparator
                 .comparing((Film film) -> film.movie().getPopularity(), Comparator.nullsFirst(Comparator.reverseOrder()))
@@ -153,11 +159,12 @@ class RecommendationCatalog {
                 films,
                 films.stream().sorted(byPopularity).toList(),
                 films.stream().sorted(byQuality).toList(),
-                films.stream().collect(Collectors.toMap(film -> film.movie().getId(), film -> film))
+                films.stream().collect(Collectors.toMap(film -> film.movie().getId(), film -> film)),
+                vocabulary
         );
     }
 
-    private List<Film> readFilms() {
+    private List<Film> readFilms(PlotWords.Vocabulary vocabulary) {
         List<Movie> movies = movieRepository.findRecommendationReadyMovies(
                 RecommendationScorer.MIN_RECOMMENDATION_RATING);
         if (movies.isEmpty()) {
@@ -173,7 +180,7 @@ class RecommendationCatalog {
                     .filter(mood -> mood.isCovered(filmGenres, filmKeywords, movie.getOverview()))
                     .collect(Collectors.toUnmodifiableSet());
             return new Film(movie, new MovieSignalFeatures(filmGenres, filmKeywords), moods,
-                    contentSimilarityService.tokenizeContent(movie.getOverview(), filmKeywords));
+                    vocabulary.encode(contentSimilarityService.tokenizeContent(movie.getOverview(), filmKeywords)));
         }).toList();
     }
 
