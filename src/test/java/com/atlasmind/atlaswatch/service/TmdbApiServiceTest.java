@@ -13,6 +13,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.web.client.RestClient;
 
 import java.lang.reflect.Method;
+import java.time.LocalDate;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -141,6 +142,7 @@ class TmdbApiServiceTest {
         assertHasCircuitBreaker("getPopularMovies", int.class);
         assertHasCircuitBreaker("getTopRatedMovies", int.class);
         assertHasCircuitBreaker("discoverMoviesByGenre", int.class, int.class);
+        assertHasCircuitBreaker("discoverWellKnownMovies", int.class, LocalDate.class, LocalDate.class, int.class);
     }
 
     @Test
@@ -151,6 +153,8 @@ class TmdbApiServiceTest {
         assertRetryHasFallback("getPopularMovies", "getPopularMoviesFallback", int.class);
         assertRetryHasFallback("getTopRatedMovies", "getTopRatedMoviesFallback", int.class);
         assertRetryHasFallback("discoverMoviesByGenre", "discoverMoviesByGenreFallback", int.class, int.class);
+        assertRetryHasFallback("discoverWellKnownMovies", "discoverWellKnownMoviesFallback",
+                int.class, LocalDate.class, LocalDate.class, int.class);
     }
 
     @Test
@@ -161,6 +165,8 @@ class TmdbApiServiceTest {
         assertFallbackSignature("getPopularMoviesFallback", SearchResponseDto.class, int.class, Throwable.class);
         assertFallbackSignature("getTopRatedMoviesFallback", SearchResponseDto.class, int.class, Throwable.class);
         assertFallbackSignature("discoverMoviesByGenreFallback", SearchResponseDto.class, int.class, int.class, Throwable.class);
+        assertFallbackSignature("discoverWellKnownMoviesFallback", SearchResponseDto.class,
+                int.class, LocalDate.class, LocalDate.class, int.class, Throwable.class);
     }
 
     @Test
@@ -170,7 +176,8 @@ class TmdbApiServiceTest {
         // @Retry can see it, making retry effectively dead code.
         String[] methods = {
                 "searchMovies", "getMovieDetails", "getTrendingMovies",
-                "getPopularMovies", "getTopRatedMovies", "discoverMoviesByGenre"
+                "getPopularMovies", "getTopRatedMovies", "discoverMoviesByGenre",
+                "discoverWellKnownMovies"
         };
         for (String methodName : methods) {
             for (Method method : TmdbApiService.class.getDeclaredMethods()) {

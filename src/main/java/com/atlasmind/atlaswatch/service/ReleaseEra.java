@@ -51,6 +51,14 @@ enum ReleaseEra {
         return year >= startYear && year <= endYear;
     }
 
+    LocalDate firstDay() {
+        return LocalDate.of(this == PRE_1980 ? 1900 : startYear, 1, 1);
+    }
+
+    LocalDate lastDay() {
+        return LocalDate.of(endYear, 12, 31);
+    }
+
     static Set<ReleaseEra> from(List<String> values) {
         if (values == null || values.isEmpty()) {
             return Set.of(ANY);

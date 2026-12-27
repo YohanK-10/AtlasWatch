@@ -22,6 +22,7 @@ public class CatalogIngestionProperties {
     private int topRatedPages = 10;
     private int trendingPages = 5;
     private int discoverPagesPerGenre = 3;
+    private int discoverPagesPerGenreAndEra = 2;
     private List<Integer> discoverGenreIds = List.of(
             28, 12, 16, 35, 80, 99, 18, 10751, 14,
             36, 27, 10402, 9648, 10749, 878, 53, 10752, 37

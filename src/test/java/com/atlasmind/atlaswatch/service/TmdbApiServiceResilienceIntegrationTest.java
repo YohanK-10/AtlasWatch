@@ -118,6 +118,18 @@ class TmdbApiServiceResilienceIntegrationTest {
     }
 
     @Test
+    void wellKnownFilmsAreRequestedByDateRangeAndVoteCount() {
+        mockRestServiceServer.expect(ExpectedCount.once(), requestTo("https://tmdb.test/discover/movie?with_genres=27"
+                        + "&primary_release_date.gte=1980-01-01&primary_release_date.lte=1989-12-31&vote_count.gte=100"
+                        + "&page=2&include_adult=false&include_video=false&sort_by=vote_count.desc"))
+                .andRespond(withSuccess("{\"page\":2,\"results\":[]}", MediaType.APPLICATION_JSON));
+
+        assertNotNull(tmdbApiService.discoverWellKnownMovies(
+                27, java.time.LocalDate.of(1980, 1, 1), java.time.LocalDate.of(1989, 12, 31), 2));
+        mockRestServiceServer.verify();
+    }
+
+    @Test
     void circuitBreakerShortCircuitsCallsWhenOpenAtRuntime() {
         circuitBreakerRegistry.circuitBreaker("tmdb").transitionToOpenState();
         assertNull(tmdbApiService.getPopularMovies(7));

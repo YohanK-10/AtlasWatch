@@ -5,6 +5,7 @@ import com.atlasmind.atlaswatch.dto.tmdb.SearchResponseDto;
 import com.atlasmind.atlaswatch.models.Movie;
 import com.atlasmind.atlaswatch.repository.MovieRepository;
 import com.atlasmind.atlaswatch.support.TestFixtures;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
@@ -16,6 +17,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -134,6 +136,29 @@ class CatalogIngestionServiceTest {
         verify(tmdbApiService).getMovieDetails(103L);
         verify(tmdbApiService, never()).getMovieDetails(102L);
         verify(recommendationCacheInvalidationService).evictAll();
+    }
+
+    @Test
+    void everyEraIsAskedForItsOwnWellKnownFilms() {
+        when(properties.getPopularPages()).thenReturn(0);
+        when(properties.getTopRatedPages()).thenReturn(0);
+        when(properties.getTrendingPages()).thenReturn(0);
+        when(properties.getDiscoverPagesPerGenre()).thenReturn(0);
+        when(properties.getDiscoverPagesPerGenreAndEra()).thenReturn(1);
+        when(properties.getDiscoverGenreIds()).thenReturn(List.of(27));
+        when(tmdbApiService.discoverWellKnownMovies(27, LocalDate.of(1980, 1, 1), LocalDate.of(1989, 12, 31), 1))
+                .thenReturn(new SearchResponseDto(1, List.of(TestFixtures.movieDto(301L, "Old Horror", List.of(27))), 1, 1));
+        when(movieRepository.findByTmdbId(301)).thenReturn(Optional.empty());
+        when(movieService.upsertMovieSummary(any(), any())).thenReturn(TestFixtures.movie(31L, 301, "Old Horror"));
+        when(tmdbApiService.getMovieDetails(301L)).thenReturn(TestFixtures.movieDetailDto(
+                301L, "Old Horror", List.of(new com.atlasmind.atlaswatch.dto.tmdb.MovieDetailDto.Genre(27, "Horror"))));
+
+        catalogIngestionService.ingestCatalogNow();
+
+        verify(movieService).saveOrUpdateMovieDetails(any(), any());
+        verify(tmdbApiService).discoverWellKnownMovies(27, LocalDate.of(1900, 1, 1), LocalDate.of(1979, 12, 31), 1);
+        verify(tmdbApiService).discoverWellKnownMovies(27, LocalDate.of(2020, 1, 1), LocalDate.of(2029, 12, 31), 1);
+        verify(tmdbApiService, times(6)).discoverWellKnownMovies(anyInt(), any(), any(), anyInt());
     }
 
     @Test

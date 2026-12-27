@@ -5,6 +5,7 @@ import com.atlasmind.atlaswatch.dto.tmdb.SearchResponseDto;
 import com.atlasmind.atlaswatch.exceptions.ResourceNotFoundException;
 import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
 import io.github.resilience4j.retry.annotation.Retry;
+import java.time.LocalDate;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -18,6 +19,8 @@ import org.springframework.web.util.UriBuilder;
 public class TmdbApiService {
 
     private static final String TMDB_BACKEND = "tmdb";
+
+    private static final int MINIMUM_VOTES_FOR_WELL_KNOWN = 100;
 
     private final RestClient tmdbRestClient;
 
@@ -106,6 +109,29 @@ public class TmdbApiService {
                 .body(SearchResponseDto.class);
     }
 
+    /**
+     * Discover the films of a genre that most people have rated, within a release period.
+     * Sorting by popularity instead would mostly return films that are new right now.
+     * TMDB endpoint: GET /discover/movie with a date range and a minimum vote count
+     */
+    @CircuitBreaker(name = TMDB_BACKEND)
+    @Retry(name = TMDB_BACKEND, fallbackMethod = "discoverWellKnownMoviesFallback")
+    public SearchResponseDto discoverWellKnownMovies(int genreId, LocalDate from, LocalDate to, int page) {
+        return tmdbRestClient.get()
+                .uri((UriBuilder builder) -> builder.path("/discover/movie")
+                        .queryParam("with_genres", genreId)
+                        .queryParam("primary_release_date.gte", from)
+                        .queryParam("primary_release_date.lte", to)
+                        .queryParam("vote_count.gte", MINIMUM_VOTES_FOR_WELL_KNOWN)
+                        .queryParam("page", page)
+                        .queryParam("include_adult", false)
+                        .queryParam("include_video", false)
+                        .queryParam("sort_by", "vote_count.desc")
+                        .build())
+                .retrieve()
+                .body(SearchResponseDto.class);
+    }
+
     // ── Fallback methods ──────────────────────────────────────
 
     @SuppressWarnings("unused")
@@ -147,6 +173,13 @@ public class TmdbApiService {
     @SuppressWarnings("unused")
     private SearchResponseDto getTopRatedMoviesFallback(int page, Throwable t) {
         log.warn("TMDB top rated movies failed for page {}: {}", page, t.getMessage());
+        return null;
+    }
+
+    @SuppressWarnings("unused")
+    private SearchResponseDto discoverWellKnownMoviesFallback(
+            int genreId, LocalDate from, LocalDate to, int page, Throwable t) {
+        log.warn("TMDB discover failed for genre {} from {} to {} page {}: {}", genreId, from, to, page, t.getMessage());
         return null;
     }
 

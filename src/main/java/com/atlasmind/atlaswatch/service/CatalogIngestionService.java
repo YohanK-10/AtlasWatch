@@ -88,6 +88,21 @@ public class CatalogIngestionService {
                         processedTmdbIds, stats);
             }
 
+            // The sources above favour films that are new or popular right now, which
+            // leaves few older ones for someone who picks a decade.
+            for (ReleaseEra era : ReleaseEra.values()) {
+                if (era == ReleaseEra.ANY) {
+                    continue;
+                }
+                for (Integer genreId : properties.getDiscoverGenreIds()) {
+                    ingestSource("discover-" + era.value() + "-genre-" + genreId,
+                            properties.getDiscoverPagesPerGenreAndEra(),
+                            page -> tmdbApiService.discoverWellKnownMovies(
+                                    genreId, era.firstDay(), era.lastDay(), page),
+                            processedTmdbIds, stats);
+                }
+            }
+
             if (stats.hasCatalogChanges()) {
                 recommendationCacheInvalidationService.evictAll();
             }
