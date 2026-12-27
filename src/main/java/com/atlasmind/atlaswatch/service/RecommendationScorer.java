@@ -454,36 +454,41 @@ public class RecommendationScorer {
             return rankedRecommendations.stream().limit(limit).toList();
         }
 
-        List<T> remaining = new ArrayList<>(rankedRecommendations);
+        int count = rankedRecommendations.size();
+        double[] scores = new double[count];
+        // How much each film resembles the closest film already chosen. Only the newest
+        // choice can raise it, so nothing is compared twice.
+        double[] similarity = new double[count];
+        boolean[] chosen = new boolean[count];
+        for (int index = 0; index < count; index++) {
+            scores[index] = scoreExtractor.applyAsDouble(rankedRecommendations.get(index));
+        }
+
         List<T> selected = new ArrayList<>();
-
-        while (!remaining.isEmpty() && selected.size() < limit) {
-            T bestCandidate = null;
+        while (selected.size() < Math.min(limit, count)) {
+            int best = -1;
             double bestAdjustedScore = Double.NEGATIVE_INFINITY;
-
-            for (T candidate : remaining) {
-                double diversityPenalty = selected.stream()
-                        .mapToDouble(existing -> genreSimilarity(
-                                genresExtractor.apply(existing),
-                                genresExtractor.apply(candidate)))
-                        .max()
-                        .orElse(0.0);
-
-                double adjustedScore = scoreExtractor.applyAsDouble(candidate)
-                        - (scoringProperties.getDiversityPenaltyWeight() * diversityPenalty);
-
-                if (adjustedScore > bestAdjustedScore) {
+            for (int index = 0; index < count; index++) {
+                double adjustedScore = scores[index]
+                        - (scoringProperties.getDiversityPenaltyWeight() * similarity[index]);
+                if (!chosen[index] && adjustedScore > bestAdjustedScore) {
                     bestAdjustedScore = adjustedScore;
-                    bestCandidate = candidate;
+                    best = index;
                 }
             }
-
-            if (bestCandidate == null) {
+            if (best < 0) {
                 break;
             }
 
-            selected.add(bestCandidate);
-            remaining.remove(bestCandidate);
+            chosen[best] = true;
+            selected.add(rankedRecommendations.get(best));
+            List<String> newestGenres = genresExtractor.apply(rankedRecommendations.get(best));
+            for (int index = 0; index < count; index++) {
+                if (!chosen[index]) {
+                    similarity[index] = Math.max(similarity[index], genreSimilarity(
+                            newestGenres, genresExtractor.apply(rankedRecommendations.get(index))));
+                }
+            }
         }
 
         return selected;

@@ -2,12 +2,8 @@ package com.atlasmind.atlaswatch.service;
 
 import com.atlasmind.atlaswatch.models.Movie;
 import com.atlasmind.atlaswatch.models.WatchList;
-import com.atlasmind.atlaswatch.repository.MovieGenreRepository;
-import com.atlasmind.atlaswatch.repository.MovieKeywordRepository;
-import com.atlasmind.atlaswatch.repository.MovieRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Component;
 
 import java.time.LocalDate;
@@ -20,9 +16,7 @@ import java.util.stream.Stream;
 @RequiredArgsConstructor
 class CandidateRetriever {
 
-    private final MovieGenreRepository movieGenreRepository;
-    private final MovieKeywordRepository movieKeywordRepository;
-    private final MovieRepository movieRepository;
+    private final RecommendationCatalog recommendationCatalog;
     private final RecommendationScorer recommendationScorer;
     private final ContentSimilarityService contentSimilarityService;
 
@@ -74,6 +68,7 @@ class CandidateRetriever {
                 eligibility.ineligibleMovieIds()
         );
         LinkedHashMap<Long, CandidateAccumulator> mergedCandidates = new LinkedHashMap<>();
+        RecommendationCatalog.Films films = recommendationCatalog.films();
 
         ChannelRetrievalStats watchlistStats = appendChannel(
                 createStaticChannelBatch(
@@ -92,7 +87,7 @@ class CandidateRetriever {
         ChannelRetrievalStats genreAffinityStats = appendChannel(
                 createSampledChannelBatch(
                         "genre-affinity",
-                        fetchGenreCandidates(topGenres, combineExcludedMovieIds(baseExcludedMovieIds, mergedCandidates.keySet()), oversampleSize),
+                        films.mostPopularInGenres(topGenres, combineExcludedMovieIds(baseExcludedMovieIds, mergedCandidates.keySet()), oversampleSize),
                         channelPoolSize,
                         context
                 ),
@@ -106,7 +101,7 @@ class CandidateRetriever {
         ChannelRetrievalStats moodStats = appendChannel(
                 createSampledChannelBatch(
                         "mood-aligned",
-                        fetchGenreCandidates(moodGenres, combineExcludedMovieIds(baseExcludedMovieIds, mergedCandidates.keySet()), oversampleSize),
+                        films.mostPopularInGenres(moodGenres, combineExcludedMovieIds(baseExcludedMovieIds, mergedCandidates.keySet()), oversampleSize),
                         channelPoolSize,
                         context
                 ),
@@ -117,7 +112,7 @@ class CandidateRetriever {
         );
 
         ChannelRetrievalStats collaborativeStats = appendChannel(
-                buildCollaborativeBatch(context),
+                buildCollaborativeBatch(context, films),
                 mergedCandidates,
                 baseExcludedMovieIds,
                 catalogChannelLimit,
@@ -127,7 +122,7 @@ class CandidateRetriever {
         ChannelRetrievalStats popularStats = appendChannel(
                 createSampledChannelBatch(
                         "popular",
-                        fetchPopularCandidates(combineExcludedMovieIds(baseExcludedMovieIds, mergedCandidates.keySet()), oversampleSize),
+                        films.mostPopular(combineExcludedMovieIds(baseExcludedMovieIds, mergedCandidates.keySet()), oversampleSize),
                         channelPoolSize,
                         context
                 ),
@@ -140,7 +135,7 @@ class CandidateRetriever {
         ChannelRetrievalStats highRatedStats = appendChannel(
                 createSampledChannelBatch(
                         "high-rated",
-                        fetchTopRatedCandidates(combineExcludedMovieIds(baseExcludedMovieIds, mergedCandidates.keySet()), oversampleSize),
+                        films.bestRated(combineExcludedMovieIds(baseExcludedMovieIds, mergedCandidates.keySet()), oversampleSize),
                         channelPoolSize,
                         context
                 ),
@@ -153,6 +148,7 @@ class CandidateRetriever {
         ChannelRetrievalStats contentSimilarityStats = appendChannel(
                 buildContentSimilarityBatch(
                         context,
+                        films,
                         baseExcludedMovieIds,
                         oversampleSize,
                         channelPoolSize
@@ -296,74 +292,9 @@ class CandidateRetriever {
         return excludedMovieIds;
     }
 
-    private List<Movie> fetchGenreCandidates(Collection<String> genreNames, Collection<Long> excludedMovieIds, int fetchSize) {
-        if (genreNames == null || genreNames.isEmpty()) {
-            return List.of();
-        }
-
-        PageRequest pageRequest = PageRequest.of(0, fetchSize);
-        if (excludedMovieIds == null || excludedMovieIds.isEmpty()) {
-            return movieGenreRepository.findDistinctRecommendationReadyMoviesByGenreNames(
-                    genreNames,
-                    RecommendationScorer.MIN_RECOMMENDATION_RATING,
-                    pageRequest
-            );
-        }
-
-        return movieGenreRepository.findDistinctRecommendationReadyMoviesByGenreNamesExcluding(
-                genreNames,
-                RecommendationScorer.MIN_RECOMMENDATION_RATING,
-                new LinkedHashSet<>(excludedMovieIds),
-                pageRequest
-        );
-    }
-
-    private List<Movie> fetchPopularCandidates(Collection<Long> excludedMovieIds, int fetchSize) {
-        PageRequest pageRequest = PageRequest.of(0, fetchSize);
-        if (excludedMovieIds == null || excludedMovieIds.isEmpty()) {
-            return movieRepository.findRecommendationReadyPopularMovies(RecommendationScorer.MIN_RECOMMENDATION_RATING, pageRequest);
-        }
-
-        return movieRepository.findRecommendationReadyPopularMoviesExcluding(
-                RecommendationScorer.MIN_RECOMMENDATION_RATING,
-                new LinkedHashSet<>(excludedMovieIds),
-                pageRequest
-        );
-    }
-
-    private List<Movie> fetchTopRatedCandidates(Collection<Long> excludedMovieIds, int fetchSize) {
-        PageRequest pageRequest = PageRequest.of(0, fetchSize);
-        if (excludedMovieIds == null || excludedMovieIds.isEmpty()) {
-            return movieRepository.findRecommendationReadyTopRatedMovies(
-                    RecommendationScorer.MIN_RECOMMENDATION_RATING,
-                    recommendationScorer.qualityPriorMean(),
-                    recommendationScorer.qualityPriorWeight(),
-                    pageRequest
-            );
-        }
-
-        return movieRepository.findRecommendationReadyTopRatedMoviesExcluding(
-                RecommendationScorer.MIN_RECOMMENDATION_RATING,
-                recommendationScorer.qualityPriorMean(),
-                recommendationScorer.qualityPriorWeight(),
-                new LinkedHashSet<>(excludedMovieIds),
-                pageRequest
-        );
-    }
-
-    private List<Movie> fetchContentSimilarityCandidates(Collection<Long> excludedMovieIds) {
-        if (excludedMovieIds == null || excludedMovieIds.isEmpty()) {
-            return movieRepository.findRecommendationReadyMovies(RecommendationScorer.MIN_RECOMMENDATION_RATING);
-        }
-
-        return movieRepository.findRecommendationReadyMoviesExcluding(
-                RecommendationScorer.MIN_RECOMMENDATION_RATING,
-                new LinkedHashSet<>(excludedMovieIds)
-        );
-    }
-
     private ChannelCandidateBatch buildContentSimilarityBatch(
             RecommendationContext context,
+            RecommendationCatalog.Films films,
             Set<Long> excludedMovieIds,
             int oversampleSize,
             int sampleSize
@@ -372,12 +303,11 @@ class CandidateRetriever {
             return new ChannelCandidateBatch(CONTENT_SIMILARITY_CHANNEL, List.of(), List.of());
         }
 
-        List<Movie> sourceMovies = fetchContentSimilarityCandidates(excludedMovieIds);
-        Map<Long, List<String>> keywordsByMovieId = buildKeywordsByMovieId(sourceMovies, context.contentSimilaritySeeds());
         List<PreparedCandidate> rankedContentCandidates = contentSimilarityService.rankCandidates(
                 context.contentSimilaritySeeds(),
-                sourceMovies,
-                keywordsByMovieId
+                films.except(excludedMovieIds),
+                films.vocabulary(),
+                movie -> plotWordsOf(movie, films)
         );
 
         if (rankedContentCandidates.isEmpty()) {
@@ -395,14 +325,17 @@ class CandidateRetriever {
         );
     }
 
-    private ChannelCandidateBatch buildCollaborativeBatch(RecommendationContext context) {
+    private ChannelCandidateBatch buildCollaborativeBatch(
+            RecommendationContext context, RecommendationCatalog.Films films) {
         Map<Integer, Double> scores = context.collaborativeScoresByTmdbId();
         if (scores == null || scores.isEmpty()) {
             return new ChannelCandidateBatch(COLLABORATIVE_CHANNEL, List.of(), List.of());
         }
         List<Integer> rankedIds = scores.keySet().stream().limit(MAX_CHANNEL_POOL_SIZE).toList();
-        Map<Integer, Movie> moviesByTmdbId = movieRepository.findByTmdbIdIn(rankedIds).stream()
-                .filter(movie -> movie.getTmdbId() != null)
+        Set<Integer> wantedIds = new HashSet<>(rankedIds);
+        Map<Integer, Movie> moviesByTmdbId = films.all().stream()
+                .map(RecommendationCatalog.Film::movie)
+                .filter(movie -> wantedIds.contains(movie.getTmdbId()))
                 .collect(Collectors.toMap(Movie::getTmdbId, movie -> movie, (left, right) -> left));
         List<PreparedCandidate> candidates = rankedIds.stream()
                 .map(moviesByTmdbId::get)
@@ -458,29 +391,14 @@ class CandidateRetriever {
         return sampled;
     }
 
-    private Map<Long, List<String>> buildKeywordsByMovieId(Collection<Movie> candidateMovies, Collection<Movie> seedMovies) {
-        Set<Long> movieIds = new LinkedHashSet<>();
-        if (candidateMovies != null) {
-            candidateMovies.stream()
-                    .map(Movie::getId)
-                    .filter(Objects::nonNull)
-                    .forEach(movieIds::add);
+    /** A film someone rated may be missing from the shared copy, for example when it has a low rating. */
+    private PlotWords plotWordsOf(Movie movie, RecommendationCatalog.Films films) {
+        RecommendationCatalog.Film film = films.byId().get(movie.getId());
+        if (film != null) {
+            return film.plotWords();
         }
-        if (seedMovies != null) {
-            seedMovies.stream()
-                    .map(Movie::getId)
-                    .filter(Objects::nonNull)
-                    .forEach(movieIds::add);
-        }
-        if (movieIds.isEmpty()) {
-            return Map.of();
-        }
-
-        return movieKeywordRepository.findByMovieIdInWithKeyword(movieIds).stream()
-                .collect(Collectors.groupingBy(
-                        movieKeyword -> movieKeyword.getMovie().getId(),
-                        Collectors.mapping(movieKeyword -> movieKeyword.getKeyword().getName(), Collectors.toList())
-                ));
+        List<String> keywords = recommendationCatalog.featuresOf(List.of(movie.getId())).get(movie.getId()).keywords();
+        return films.vocabulary().encode(contentSimilarityService.tokenizeContent(movie.getOverview(), keywords));
     }
 
     private long buildChannelSeed(String channelName, Long userId, String rotationKey) {

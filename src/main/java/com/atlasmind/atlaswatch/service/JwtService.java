@@ -44,6 +44,8 @@ public class JwtService {
     public Long getExpirationTime() {
         return expirationTime;
     }
+    private volatile PublicKey publicKeyCache;
+
     // UserDetails is like a profile card of the user that is logged in containing info about the user.
     // JWT has - Header, Payload, Signature ( ((hash) header + payload) + (signed) private key ).
     public String generateToken(UserDetails userDetails)throws NoSuchAlgorithmException, InvalidKeySpecException {
@@ -104,7 +106,15 @@ public class JwtService {
         return extractExpiration(token).before(new Date());
     }
 
+    /** Read once: this runs on every signed-in request. */
     public PublicKey getPublicKey() throws NoSuchAlgorithmException, InvalidKeySpecException {
+        if (publicKeyCache == null) {
+            publicKeyCache = readPublicKey();
+        }
+        return publicKeyCache;
+    }
+
+    private PublicKey readPublicKey() throws NoSuchAlgorithmException, InvalidKeySpecException {
         String publicKey = resolveKeyMaterial(publicKeyValue, "PUBLIC_KEY");
         byte[] keyBytes = Base64.getDecoder().decode(publicKey);
         X509EncodedKeySpec spec = new X509EncodedKeySpec(keyBytes); // encoding of a public key

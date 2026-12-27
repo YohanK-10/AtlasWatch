@@ -3,6 +3,7 @@ package com.atlasmind.atlaswatch.dto.request;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
@@ -17,7 +18,7 @@ import lombok.Setter;
 @JsonIgnoreProperties(ignoreUnknown = true)
 public class RecommendationRequestDto {
     @Size(max = 5, message = "moods cannot contain more than 5 entries.")
-    private List<String> moods;
+    private List<@NotNull(message = "moods entries cannot be empty.") String> moods;
 
     @Pattern(
             regexp = "(?i)^(any|short|medium|long)$",
@@ -26,7 +27,7 @@ public class RecommendationRequestDto {
     private String runtimePreference;
 
     @Size(max = 7, message = "releaseEras cannot contain more than 7 entries.")
-    private List<@Pattern(
+    private List<@NotNull(message = "releaseEras entries cannot be empty.") @Pattern(
             regexp = "(?i)^(any|pre-1980|1980s|1990s|2000s|2010s|2020s)$",
             message = "releaseEras entries must be any, pre-1980, 1980s, 1990s, 2000s, 2010s, or 2020s."
     ) String> releaseEras;
@@ -39,16 +40,16 @@ public class RecommendationRequestDto {
     private String refreshToken;
 
     @Size(max = 5, message = "starterGenres cannot contain more than 5 entries.")
-    private List<String> starterGenres;
+    private List<@NotNull(message = "starterGenres entries cannot be empty.") String> starterGenres;
 
     @Size(max = 10, message = "starterKeywords cannot contain more than 10 entries.")
-    private List<String> starterKeywords;
+    private List<@NotNull(message = "starterKeywords entries cannot be empty.") String> starterKeywords;
 
     @Size(max = 5, message = "seedTmdbIds cannot contain more than 5 entries.")
-    private List<Integer> seedTmdbIds;
+    private List<@NotNull(message = "seedTmdbIds entries cannot be empty.") Integer> seedTmdbIds;
 
     @Size(max = 50, message = "seenTmdbIds cannot contain more than 50 entries.")
-    private List<@Positive(message = "seenTmdbIds entries must be positive.") Integer> seenTmdbIds;
+    private List<@NotNull(message = "seenTmdbIds entries cannot be empty.") @Positive(message = "seenTmdbIds entries must be positive.") Integer> seenTmdbIds;
 
     public RecommendationRequestDto(List<String> moods, String runtimePreference, Integer limit) {
         this.moods = moods;

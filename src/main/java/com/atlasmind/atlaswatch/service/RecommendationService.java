@@ -33,8 +33,6 @@ public class RecommendationService {
 
     private final WatchlistRepository watchlistRepository;
     private final ReviewRepository reviewRepository;
-    private final MovieGenreRepository movieGenreRepository;
-    private final MovieKeywordRepository movieKeywordRepository;
     private final MovieRepository movieRepository;
     private final RecommendationImpressionRepository recommendationImpressionRepository;
     private final CatalogIngestionService catalogIngestionService;
@@ -653,7 +651,7 @@ public class RecommendationService {
             return CatalogEligibility.UNRESTRICTED;
         }
 
-        List<RecommendationCatalog.Film> catalog = recommendationCatalog.films();
+        List<RecommendationCatalog.Film> catalog = recommendationCatalog.films().all();
         // Watched and suppressed films cannot be shown, so they must not count
         // towards a mood or runtime tier being large enough.
         List<CatalogRecommendation> unranked = catalog.stream()
@@ -662,7 +660,7 @@ public class RecommendationService {
                 .filter(film -> !context.watchedMovieIds().contains(film.movie().getId()))
                 .filter(film -> !context.suppressedMovieIds().contains(film.movie().getId()))
                 .map(film -> new CatalogRecommendation(
-                        film.movie(), film.genres(), 0.0, film.moodMatch(moods), false, null, List.of()))
+                        film.movie(), film.features().genres(), 0.0, film.moodMatch(moods), false, null, List.of()))
                 .toList();
 
         List<CatalogRecommendation> eligible = selectEligible(
@@ -1322,41 +1320,12 @@ public class RecommendationService {
         );
     }
 
-    private Map<Long, List<String>> buildGenresByMovieId(Collection<Long> movieIds) {
-        if (movieIds.isEmpty()) {
-            return Collections.emptyMap();
-        }
-
-        return movieGenreRepository.findByMovieIdInWithGenre(movieIds)
-                .stream()
-                .collect(Collectors.groupingBy(
-                        mg -> mg.getMovie().getId(),
-                        Collectors.mapping(mg -> mg.getGenre().getName(), Collectors.toList())
-                ));
-    }
-
     private Map<Long, MovieSignalFeatures> buildSignalFeaturesByMovieId(Collection<Long> movieIds) {
         if (movieIds == null || movieIds.isEmpty()) {
             return Collections.emptyMap();
         }
 
-        Map<Long, List<String>> genresByMovieId = buildGenresByMovieId(movieIds);
-        Map<Long, List<String>> keywordsByMovieId = buildKeywordsByMovieId(movieIds);
-
-        Map<Long, MovieSignalFeatures> signalFeaturesByMovieId = new LinkedHashMap<>();
-        for (Long movieId : movieIds) {
-            if (movieId == null) {
-                continue;
-            }
-            signalFeaturesByMovieId.put(
-                    movieId,
-                    new MovieSignalFeatures(
-                            List.copyOf(genresByMovieId.getOrDefault(movieId, List.of())),
-                            List.copyOf(keywordsByMovieId.getOrDefault(movieId, List.of()))
-                    )
-            );
-        }
-        return signalFeaturesByMovieId;
+        return recommendationCatalog.featuresOf(movieIds);
     }
 
     private UserTasteProfile buildStarterProfile(
@@ -1423,19 +1392,6 @@ public class RecommendationService {
                 .map(Movie::getId)
                 .filter(Objects::nonNull)
                 .collect(Collectors.toUnmodifiableSet());
-    }
-
-    private Map<Long, List<String>> buildKeywordsByMovieId(Collection<Long> movieIds) {
-        if (movieIds == null || movieIds.isEmpty()) {
-            return Collections.emptyMap();
-        }
-
-        return movieKeywordRepository.findByMovieIdInWithKeyword(movieIds)
-                .stream()
-                .collect(Collectors.groupingBy(
-                        movieKeyword -> movieKeyword.getMovie().getId(),
-                        Collectors.mapping(movieKeyword -> movieKeyword.getKeyword().getName(), Collectors.toList())
-                ));
     }
 
     private SoloRecommendationResponseDto toSoloResponse(WatchlistRecommendation recommendation) {

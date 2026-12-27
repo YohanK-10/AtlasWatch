@@ -17,11 +17,13 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.springframework.cache.CacheManager;
 import org.springframework.cache.concurrent.ConcurrentMapCacheManager;
-import org.springframework.data.domain.Pageable;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -58,6 +60,11 @@ class RecommendationServiceTest {
     private CacheManager cacheManager;
     private SimpleMeterRegistry meterRegistry;
 
+    /** What the database holds. The service reads it once and works from that copy. */
+    private final Map<Long, Movie> catalogFilms = new LinkedHashMap<>();
+    private List<MovieGenre> genreLinks = List.of();
+    private List<MovieKeyword> keywordLinks = List.of();
+
     @BeforeEach
     void setUp() {
         recommendationScorer = new RecommendationScorer(recommendationScoringProperties);
@@ -65,18 +72,14 @@ class RecommendationServiceTest {
         cacheManager = new ConcurrentMapCacheManager("recommendations", "coldStartRecommendations", "userProfiles");
         meterRegistry = new SimpleMeterRegistry();
         ContentSimilarityService contentSimilarityService = new ContentSimilarityService();
+        RecommendationCatalog recommendationCatalog = new RecommendationCatalog(
+                movieRepository, movieGenreRepository, movieKeywordRepository,
+                recommendationScorer, contentSimilarityService);
         CandidateRetriever candidateRetriever = new CandidateRetriever(
-                movieGenreRepository,
-                movieKeywordRepository,
-                movieRepository,
-                recommendationScorer,
-                contentSimilarityService
-        );
+                recommendationCatalog, recommendationScorer, contentSimilarityService);
         recommendationService = new RecommendationService(
                 watchlistRepository,
                 reviewRepository,
-                movieGenreRepository,
-                movieKeywordRepository,
                 movieRepository,
                 recommendationImpressionRepository,
                 catalogIngestionService,
@@ -84,7 +87,7 @@ class RecommendationServiceTest {
                 recommendationScorer,
                 recommendationReasonBuilder,
                 candidateRetriever,
-                new RecommendationCatalog(movieRepository, movieGenreRepository, movieKeywordRepository),
+                recommendationCatalog,
                 collaborativeSimilarityService,
                 cacheManager,
                 meterRegistry
@@ -98,10 +101,16 @@ class RecommendationServiceTest {
                 anyLong(), any(LocalDateTime.class))).thenReturn(List.of());
         lenient().when(recommendationImpressionRepository.findDistinctMovieIdsSinceAmong(
                 anyLong(), any(LocalDateTime.class), anyList())).thenReturn(List.of());
-        lenient().when(movieRepository.findRecommendationReadyMovies(anyDouble())).thenReturn(List.of());
-        lenient().when(movieRepository.findRecommendationReadyMoviesExcluding(anyDouble(), anyCollection()))
-                .thenReturn(List.of());
-        lenient().when(movieKeywordRepository.findByMovieIdInWithKeyword(anyCollection())).thenReturn(List.of());
+        lenient().when(movieRepository.findRecommendationReadyMovies(anyDouble()))
+                .thenAnswer(call -> List.copyOf(catalogFilms.values()));
+        lenient().when(movieGenreRepository.findGenreLabels(anyCollection())).thenAnswer(call ->
+                genreLinks.stream()
+                        .filter(link -> call.<Collection<Long>>getArgument(0).contains(link.getMovie().getId()))
+                        .map(link -> new MovieLabel(link.getMovie().getId(), link.getGenre().getName())).toList());
+        lenient().when(movieKeywordRepository.findKeywordLabels(anyCollection())).thenAnswer(call ->
+                keywordLinks.stream()
+                        .filter(link -> call.<Collection<Long>>getArgument(0).contains(link.getMovie().getId()))
+                        .map(link -> new MovieLabel(link.getMovie().getId(), link.getKeyword().getName())).toList());
         lenient().when(collaborativeSimilarityService.scoreCandidates(anyList())).thenReturn(java.util.Map.of());
     }
 
@@ -224,10 +233,8 @@ class RecommendationServiceTest {
         when(reviewRepository.findByUserIdWithDetails(1L)).thenReturn(List.of());
         when(recommendationImpressionRepository.findDistinctMovieIdsSinceAmong(
                 eq(1L), any(LocalDateTime.class), anyList())).thenReturn(List.of(50L));
-        stubPopularCandidates(candidate);
-        stubTopRatedCandidates();
-        when(movieGenreRepository.findByMovieIdInWithGenre(anyCollection()))
-                .thenReturn(List.of(new MovieGenre(candidate, drama)));
+        inCatalog(candidate);
+        genreLinks = List.of(new MovieGenre(candidate, drama));
 
         recommendationService.getRecommendations(
                 user, new RecommendationRequestDto(List.of("any"), "any", 5));
@@ -457,12 +464,11 @@ class RecommendationServiceTest {
 
         when(watchlistRepository.findByUserIdWithDetails(1L)).thenReturn(List.of(oldThriller, newerComfort));
         when(reviewRepository.findByUserIdWithDetails(1L)).thenReturn(List.of());
-        when(movieGenreRepository.findByMovieIdInWithGenre(anyCollection()))
-                .thenReturn(List.of(
+        genreLinks = List.of(
                         new MovieGenre(thriller, thrillerGenre),
                         new MovieGenre(thriller, dramaGenre),
                         new MovieGenre(comfort, comedyGenre)
-                ));
+                );
 
         SoloRecommendationRequestDto request = new SoloRecommendationRequestDto();
         request.setMoods(List.of("tense"));
@@ -522,11 +528,10 @@ class RecommendationServiceTest {
         when(watchlistRepository.findByUserIdWithDetails(1L)).thenReturn(List.of(watchlistEntry, watchedEntry));
         when(watchlistRepository.findMovieIdsByUserIdAndStatus(1L, WatchListStatus.WATCHED)).thenReturn(List.of(12L));
         when(reviewRepository.findByUserIdWithDetails(1L)).thenReturn(List.of(strongReview));
-        stubGenreCandidates(genreMatchMovie);
-        stubPopularCandidates(popularMovie, genreMatchMovie);
-        stubTopRatedCandidates(topRatedMovie, genreMatchMovie);
-        when(movieGenreRepository.findByMovieIdInWithGenre(anyCollection()))
-                .thenReturn(List.of(
+        inCatalog(genreMatchMovie);
+        inCatalog(popularMovie, genreMatchMovie);
+        inCatalog(topRatedMovie, genreMatchMovie);
+        genreLinks = List.of(
                         new MovieGenre(watchlistMovie, thriller),
                         new MovieGenre(watchlistMovie, crime),
                         new MovieGenre(genreMatchMovie, thriller),
@@ -536,7 +541,7 @@ class RecommendationServiceTest {
                         new MovieGenre(lovedMovie, crime),
                         new MovieGenre(popularMovie, action),
                         new MovieGenre(topRatedMovie, drama)
-                ));
+                );
 
         RecommendationRequestDto request = new RecommendationRequestDto(List.of("tense"), "short", 4);
 
@@ -583,18 +588,17 @@ class RecommendationServiceTest {
         when(watchlistRepository.findByUserIdWithDetails(1L)).thenReturn(List.of());
         when(watchlistRepository.findMovieIdsByUserIdAndStatus(1L, WatchListStatus.WATCHED)).thenReturn(List.of());
         when(reviewRepository.findByUserIdWithDetails(1L)).thenReturn(List.of(positiveReview, negativeReview));
-        stubGenreCandidates(thrillerCandidate);
-        stubPopularCandidates(thrillerCandidate, romanceCandidate);
-        stubTopRatedCandidates(romanceCandidate, thrillerCandidate);
-        when(movieGenreRepository.findByMovieIdInWithGenre(anyCollection()))
-                .thenReturn(List.of(
+        inCatalog(thrillerCandidate);
+        inCatalog(thrillerCandidate, romanceCandidate);
+        inCatalog(romanceCandidate, thrillerCandidate);
+        genreLinks = List.of(
                         new MovieGenre(likedReviewMovie, thriller),
                         new MovieGenre(likedReviewMovie, mystery),
                         new MovieGenre(dislikedReviewMovie, romance),
                         new MovieGenre(thrillerCandidate, thriller),
                         new MovieGenre(thrillerCandidate, mystery),
                         new MovieGenre(romanceCandidate, romance)
-                ));
+                );
 
         RecommendationRequestDto request = new RecommendationRequestDto(List.of("any"), "any", 5);
 
@@ -617,13 +621,12 @@ class RecommendationServiceTest {
 
         Genre thriller = TestFixtures.genre(24L, 53, "Thriller");
 
-        stubPopularCandidates(shortMovie, longMovie);
-        stubTopRatedCandidates(longMovie, shortMovie);
-        when(movieGenreRepository.findByMovieIdInWithGenre(anyCollection()))
-                .thenReturn(List.of(
+        inCatalog(shortMovie, longMovie);
+        inCatalog(longMovie, shortMovie);
+        genreLinks = List.of(
                         new MovieGenre(shortMovie, thriller),
                         new MovieGenre(longMovie, thriller)
-                ));
+                );
 
         RecommendationRequestDto request = new RecommendationRequestDto(List.of("any"), "short", 5);
 
@@ -657,13 +660,12 @@ class RecommendationServiceTest {
 
         Genre drama = TestFixtures.genre(25L, 18, "Drama");
 
-        stubPopularCandidates(recentMovie, olderMovie);
-        stubTopRatedCandidates(olderMovie, recentMovie);
-        when(movieGenreRepository.findByMovieIdInWithGenre(anyCollection()))
-                .thenReturn(List.of(
+        inCatalog(recentMovie, olderMovie);
+        inCatalog(olderMovie, recentMovie);
+        genreLinks = List.of(
                         new MovieGenre(recentMovie, drama),
                         new MovieGenre(olderMovie, drama)
-                ));
+                );
 
         RecommendationRequestDto request = new RecommendationRequestDto(List.of("any"), "any", 5);
 
@@ -694,16 +696,15 @@ class RecommendationServiceTest {
         Genre mystery = TestFixtures.genre(32L, 9648, "Mystery");
         Genre drama = TestFixtures.genre(33L, 18, "Drama");
 
-        stubPopularCandidates(thrillerLead, thrillerFollowUp, dramaAlternative);
-        stubTopRatedCandidates(thrillerLead, thrillerFollowUp, dramaAlternative);
-        when(movieGenreRepository.findByMovieIdInWithGenre(anyCollection()))
-                .thenReturn(List.of(
+        inCatalog(thrillerLead, thrillerFollowUp, dramaAlternative);
+        inCatalog(thrillerLead, thrillerFollowUp, dramaAlternative);
+        genreLinks = List.of(
                         new MovieGenre(thrillerLead, thriller),
                         new MovieGenre(thrillerLead, mystery),
                         new MovieGenre(thrillerFollowUp, thriller),
                         new MovieGenre(thrillerFollowUp, mystery),
                         new MovieGenre(dramaAlternative, drama)
-                ));
+                );
 
         RecommendationRequestDto request = new RecommendationRequestDto(List.of("any"), "any", 3);
 
@@ -751,17 +752,16 @@ class RecommendationServiceTest {
         when(watchlistRepository.findByUserIdWithDetails(1L)).thenReturn(List.of());
         when(watchlistRepository.findMovieIdsByUserIdAndStatus(1L, WatchListStatus.WATCHED)).thenReturn(List.of());
         when(reviewRepository.findByUserIdWithDetails(1L)).thenReturn(List.of(thrillerReview, dramaReview));
-        stubGenreCandidates(thrillerLead, thrillerFollowUp, dramaAlternative);
-        stubPopularCandidates(thrillerLead, thrillerFollowUp, dramaAlternative);
-        stubTopRatedCandidates(thrillerLead, thrillerFollowUp, dramaAlternative);
-        when(movieGenreRepository.findByMovieIdInWithGenre(anyCollection()))
-                .thenReturn(List.of(
+        inCatalog(thrillerLead, thrillerFollowUp, dramaAlternative);
+        inCatalog(thrillerLead, thrillerFollowUp, dramaAlternative);
+        inCatalog(thrillerLead, thrillerFollowUp, dramaAlternative);
+        genreLinks = List.of(
                         new MovieGenre(thrillerSeed, thriller),
                         new MovieGenre(dramaSeed, drama),
                         new MovieGenre(thrillerLead, thriller),
                         new MovieGenre(thrillerFollowUp, thriller),
                         new MovieGenre(dramaAlternative, drama)
-                ));
+                );
 
         RecommendationRequestDto request = new RecommendationRequestDto(List.of("any"), "any", 2);
 
@@ -810,14 +810,13 @@ class RecommendationServiceTest {
 
         when(watchlistRepository.findByUserIdWithDetails(1L)).thenReturn(List.of(olderThriller, newerThriller, comedyEntry));
         when(reviewRepository.findByUserIdWithDetails(1L)).thenReturn(List.of());
-        when(movieGenreRepository.findByMovieIdInWithGenre(anyCollection()))
-                .thenReturn(List.of(
+        genreLinks = List.of(
                         new MovieGenre(thrillerLead, thriller),
                         new MovieGenre(thrillerLead, mystery),
                         new MovieGenre(thrillerFollowUp, thriller),
                         new MovieGenre(thrillerFollowUp, mystery),
                         new MovieGenre(comedyAlternative, comedy)
-                ));
+                );
 
         SoloRecommendationRequestDto request = new SoloRecommendationRequestDto();
         request.setMoods(List.of("any"));
@@ -844,13 +843,12 @@ class RecommendationServiceTest {
         when(watchlistRepository.findByUserIdWithDetails(1L)).thenReturn(List.of(watchedEntry));
         when(watchlistRepository.findMovieIdsByUserIdAndStatus(1L, WatchListStatus.WATCHED)).thenReturn(List.of(20L));
         when(reviewRepository.findByUserIdWithDetails(1L)).thenReturn(List.of());
-        stubPopularCandidates(watchedMovie, otherMovie);
-        stubTopRatedCandidates(otherMovie);
-        when(movieGenreRepository.findByMovieIdInWithGenre(anyCollection()))
-                .thenReturn(List.of(
+        inCatalog(watchedMovie, otherMovie);
+        inCatalog(otherMovie);
+        genreLinks = List.of(
                         new MovieGenre(watchedMovie, thriller),
                         new MovieGenre(otherMovie, thriller)
-                ));
+                );
 
         RecommendationRequestDto request = new RecommendationRequestDto(List.of("tense"), "any", 3);
 
@@ -877,13 +875,12 @@ class RecommendationServiceTest {
         when(watchlistRepository.findByUserIdWithDetails(1L)).thenReturn(List.of(watchlistEntry));
         when(watchlistRepository.findMovieIdsByUserIdAndStatus(1L, WatchListStatus.WATCHED)).thenReturn(List.of());
         when(reviewRepository.findByUserIdWithDetails(1L)).thenReturn(List.of());
-        stubPopularCandidates(readyMovie);
-        stubTopRatedCandidates(readyMovie);
-        when(movieGenreRepository.findByMovieIdInWithGenre(anyCollection()))
-                .thenReturn(List.of(
+        inCatalog(readyMovie);
+        inCatalog(readyMovie);
+        genreLinks = List.of(
                         new MovieGenre(incompleteWatchlistMovie, drama),
                         new MovieGenre(readyMovie, drama)
-                ));
+                );
 
         RecommendationRequestDto request = new RecommendationRequestDto(List.of("any"), "any", 5);
 
@@ -902,11 +899,8 @@ class RecommendationServiceTest {
 
         Genre thriller = TestFixtures.genre(12L, 53, "Thriller");
 
-        stubGenreCandidates(moodMovie);
-        stubPopularCandidates();
-        stubTopRatedCandidates();
-        when(movieGenreRepository.findByMovieIdInWithGenre(anyCollection()))
-                .thenReturn(List.of(new MovieGenre(moodMovie, thriller)));
+        inCatalog(moodMovie);
+        genreLinks = List.of(new MovieGenre(moodMovie, thriller));
 
         RecommendationRequestDto request = new RecommendationRequestDto(List.of("tense"), "any", 5);
 
@@ -932,13 +926,12 @@ class RecommendationServiceTest {
         Genre adventure = TestFixtures.genre(9L, 12, "Adventure");
         Genre drama = TestFixtures.genre(10L, 18, "Drama");
 
-        stubPopularCandidates(popularMovie);
-        stubTopRatedCandidates(highlyRatedMovie);
-        when(movieGenreRepository.findByMovieIdInWithGenre(anyCollection()))
-                .thenReturn(List.of(
+        inCatalog(popularMovie);
+        inCatalog(highlyRatedMovie);
+        genreLinks = List.of(
                         new MovieGenre(popularMovie, adventure),
                         new MovieGenre(highlyRatedMovie, drama)
-                ));
+                );
 
         RecommendationRequestDto request = new RecommendationRequestDto(List.of("any"), "any", 5);
 
@@ -959,9 +952,8 @@ class RecommendationServiceTest {
         quietMovie.setMovieRating(5.6);
         quietMovie.setReleaseDate(java.time.LocalDate.of(2005, 1, 1));
 
-        stubPopularCandidates(quietMovie);
-        stubTopRatedCandidates();
-        when(movieGenreRepository.findByMovieIdInWithGenre(anyCollection())).thenReturn(List.of());
+        inCatalog(quietMovie);
+        genreLinks = List.of();
 
         RecommendationRequestDto request = new RecommendationRequestDto(List.of("any"), "any", 5);
 
@@ -973,7 +965,7 @@ class RecommendationServiceTest {
     }
 
     @Test
-    void coldStartRecommendationsUseExclusionAwareQueriesAfterEarlierChannelsAddCandidates() {
+    void coldStartRecommendationsCombineMoodPopularAndTopRatedFilms() {
         Movie moodMovie = TestFixtures.movie(120L, 1120, "Mood Anchor");
         moodMovie.setPopularity(140.0);
         moodMovie.setMovieRating(7.9);
@@ -990,30 +982,12 @@ class RecommendationServiceTest {
         Genre action = TestFixtures.genre(41L, 28, "Action");
         Genre mystery = TestFixtures.genre(42L, 9648, "Mystery");
 
-        when(movieGenreRepository.findDistinctRecommendationReadyMoviesByGenreNames(anyCollection(), anyDouble(), any(Pageable.class)))
-                .thenReturn(List.of(moodMovie));
-        lenient().when(movieGenreRepository.findDistinctRecommendationReadyMoviesByGenreNamesExcluding(
-                anyCollection(),
-                anyDouble(),
-                anyCollection(),
-                any(Pageable.class)
-        )).thenReturn(List.of());
-        lenient().when(movieRepository.findRecommendationReadyPopularMovies(anyDouble(), any(Pageable.class)))
-                .thenReturn(List.of());
-        when(movieRepository.findRecommendationReadyPopularMoviesExcluding(anyDouble(), anyCollection(), any(Pageable.class)))
-                .thenReturn(List.of(popularMovie));
-        lenient().when(movieRepository.findRecommendationReadyTopRatedMovies(
-                        anyDouble(), anyDouble(), anyDouble(), any(Pageable.class)))
-                .thenReturn(List.of());
-        when(movieRepository.findRecommendationReadyTopRatedMoviesExcluding(
-                anyDouble(), anyDouble(), anyDouble(), anyCollection(), any(Pageable.class)))
-                .thenReturn(List.of(topRatedMovie));
-        when(movieGenreRepository.findByMovieIdInWithGenre(anyCollection()))
-                .thenReturn(List.of(
+        inCatalog(moodMovie, popularMovie, topRatedMovie);
+        genreLinks = List.of(
                         new MovieGenre(moodMovie, thriller),
                         new MovieGenre(popularMovie, action),
                         new MovieGenre(topRatedMovie, mystery)
-                ));
+                );
 
         RecommendationRequestDto request = new RecommendationRequestDto(List.of("tense"), "any", 5);
 
@@ -1023,12 +997,6 @@ class RecommendationServiceTest {
         assertTrue(results.stream().anyMatch(result -> result.getTmdbId() == 1120));
         assertTrue(results.stream().anyMatch(result -> result.getTmdbId() == 1121));
         assertTrue(results.stream().anyMatch(result -> result.getTmdbId() == 1122));
-        verify(movieRepository, never()).findRecommendationReadyPopularMovies(anyDouble(), any(Pageable.class));
-        verify(movieRepository).findRecommendationReadyPopularMoviesExcluding(anyDouble(), anyCollection(), any(Pageable.class));
-        verify(movieRepository, never()).findRecommendationReadyTopRatedMovies(
-                anyDouble(), anyDouble(), anyDouble(), any(Pageable.class));
-        verify(movieRepository).findRecommendationReadyTopRatedMoviesExcluding(
-                anyDouble(), anyDouble(), anyDouble(), anyCollection(), any(Pageable.class));
     }
 
     @Test
@@ -1075,25 +1043,10 @@ class RecommendationServiceTest {
         when(watchlistRepository.findByUserIdWithDetails(1L)).thenReturn(List.of());
         when(watchlistRepository.findMovieIdsByUserIdAndStatus(1L, WatchListStatus.WATCHED)).thenReturn(List.of());
         when(reviewRepository.findByUserIdWithDetails(1L)).thenReturn(List.of(positiveReview));
-        // The rated film is excluded from the first query on, so the genre and
-        // mood channels both use the excluding variant, in that order.
-        when(movieGenreRepository.findDistinctRecommendationReadyMoviesByGenreNamesExcluding(
-                anyCollection(),
-                anyDouble(),
-                anyCollection(),
-                any(Pageable.class)
-        )).thenReturn(genreCandidates, moodCandidates);
-        lenient().when(movieRepository.findRecommendationReadyPopularMovies(anyDouble(), any(Pageable.class)))
-                .thenReturn(List.of());
-        when(movieRepository.findRecommendationReadyPopularMoviesExcluding(anyDouble(), anyCollection(), any(Pageable.class)))
-                .thenReturn(List.of(popularMovie));
-        lenient().when(movieRepository.findRecommendationReadyTopRatedMovies(
-                        anyDouble(), anyDouble(), anyDouble(), any(Pageable.class)))
-                .thenReturn(List.of());
-        when(movieRepository.findRecommendationReadyTopRatedMoviesExcluding(
-                anyDouble(), anyDouble(), anyDouble(), anyCollection(), any(Pageable.class)))
-                .thenReturn(List.of(topRatedMovie));
-        when(movieGenreRepository.findByMovieIdInWithGenre(anyCollection())).thenReturn(allGenres);
+        inCatalog(genreCandidates.toArray(Movie[]::new));
+        inCatalog(moodCandidates.toArray(Movie[]::new));
+        inCatalog(popularMovie, topRatedMovie);
+        genreLinks = allGenres;
 
         RecommendationRequestDto request = new RecommendationRequestDto(List.of("tense"), "any", 5);
 
@@ -1133,15 +1086,12 @@ class RecommendationServiceTest {
         )).thenAnswer(invocation -> invocation.getArgument(2, Long.class) >= 3L
                 ? List.of()
                 : List.of(151L));
-        stubGenreCandidates(penalizedMovie, freshMovie);
-        stubPopularCandidates();
-        stubTopRatedCandidates();
-        when(movieGenreRepository.findByMovieIdInWithGenre(anyCollection()))
-                .thenReturn(List.of(
+        inCatalog(penalizedMovie, freshMovie);
+        genreLinks = List.of(
                         new MovieGenre(likedMovie, thriller),
                         new MovieGenre(penalizedMovie, thriller),
                         new MovieGenre(freshMovie, thriller)
-                ));
+                );
 
         RecommendationRequestDto request = new RecommendationRequestDto(List.of("any"), "any", 5);
 
@@ -1177,15 +1127,12 @@ class RecommendationServiceTest {
             long minimumCount = invocation.getArgument(2, Long.class);
             return minimumCount >= 3L ? List.of(161L) : List.of();
         });
-        stubGenreCandidates(suppressedMovie, remainingMovie);
-        stubPopularCandidates();
-        stubTopRatedCandidates();
-        when(movieGenreRepository.findByMovieIdInWithGenre(anyCollection()))
-                .thenReturn(List.of(
+        inCatalog(suppressedMovie, remainingMovie);
+        genreLinks = List.of(
                         new MovieGenre(likedMovie, action),
                         new MovieGenre(suppressedMovie, action),
                         new MovieGenre(remainingMovie, action)
-                ));
+                );
 
         RecommendationRequestDto request = new RecommendationRequestDto(List.of("any"), "any", 5);
 
@@ -1219,17 +1166,12 @@ class RecommendationServiceTest {
         when(watchlistRepository.findByUserIdWithDetails(1L)).thenReturn(List.of());
         when(watchlistRepository.findMovieIdsByUserIdAndStatus(1L, WatchListStatus.WATCHED)).thenReturn(List.of());
         when(reviewRepository.findByUserIdWithDetails(1L)).thenReturn(List.of(positiveReview));
-        stubGenreCandidates(plotSimilarMovie, lessSimilarMovie);
-        stubPopularCandidates();
-        stubTopRatedCandidates();
-        when(movieRepository.findRecommendationReadyMoviesExcluding(anyDouble(), anyCollection()))
-                .thenReturn(List.of(plotSimilarMovie, lessSimilarMovie));
-        when(movieGenreRepository.findByMovieIdInWithGenre(anyCollection()))
-                .thenReturn(List.of(
+        inCatalog(plotSimilarMovie, lessSimilarMovie);
+        genreLinks = List.of(
                         new MovieGenre(seedMovie, scienceFiction),
                         new MovieGenre(plotSimilarMovie, scienceFiction),
                         new MovieGenre(lessSimilarMovie, scienceFiction)
-                ));
+                );
 
         RecommendationRequestDto request = new RecommendationRequestDto(List.of("any"), "any", 5);
 
@@ -1256,10 +1198,8 @@ class RecommendationServiceTest {
         when(watchlistRepository.findByUserIdWithDetails(1L)).thenReturn(List.of());
         when(watchlistRepository.findMovieIdsByUserIdAndStatus(1L, WatchListStatus.WATCHED)).thenReturn(List.of());
         when(reviewRepository.findByUserIdWithDetails(1L)).thenReturn(List.of());
-        stubPopularCandidates(popularMovie);
-        stubTopRatedCandidates();
-        when(movieGenreRepository.findByMovieIdInWithGenre(anyCollection()))
-                .thenReturn(List.of(new MovieGenre(popularMovie, action)));
+        inCatalog(popularMovie);
+        genreLinks = List.of(new MovieGenre(popularMovie, action));
         when(movieRepository.findByTmdbIdIn(List.of(1180))).thenReturn(List.of(popularMovie));
 
         RecommendationRequestDto request = new RecommendationRequestDto(List.of("any"), "any", 5);
@@ -1306,22 +1246,19 @@ class RecommendationServiceTest {
         when(watchlistRepository.findByUserIdWithDetails(1L)).thenReturn(List.of());
         when(watchlistRepository.findMovieIdsByUserIdAndStatus(1L, WatchListStatus.WATCHED)).thenReturn(List.of());
         when(reviewRepository.findByUserIdWithDetails(1L)).thenReturn(List.of(positiveReview, negativeReview));
-        stubPopularCandidates(keywordMatch, genreOnlyMatch);
-        stubTopRatedCandidates();
-        when(movieGenreRepository.findByMovieIdInWithGenre(anyCollection()))
-                .thenReturn(List.of(
+        inCatalog(keywordMatch, genreOnlyMatch);
+        genreLinks = List.of(
                         new MovieGenre(reviewedSeed, sciFi),
                         new MovieGenre(dislikedSeed, sciFi),
                         new MovieGenre(keywordMatch, sciFi),
                         new MovieGenre(genreOnlyMatch, sciFi)
-                ));
-        when(movieKeywordRepository.findByMovieIdInWithKeyword(anyCollection()))
-                .thenReturn(List.of(
+                );
+        keywordLinks = List.of(
                         TestFixtures.movieKeyword(reviewedSeed, TestFixtures.keyword(500L, 9101, "time loop")),
                         TestFixtures.movieKeyword(dislikedSeed, TestFixtures.keyword(503L, 9102, "space opera")),
                         TestFixtures.movieKeyword(keywordMatch, TestFixtures.keyword(501L, 9101, "time loop")),
                         TestFixtures.movieKeyword(genreOnlyMatch, TestFixtures.keyword(502L, 9102, "space opera"))
-                ));
+                );
 
         RecommendationRequestDto request = new RecommendationRequestDto(List.of("any"), "any", 5);
 
@@ -1339,10 +1276,8 @@ class RecommendationServiceTest {
 
         Genre drama = TestFixtures.genre(71L, 18, "Drama");
 
-        stubPopularCandidates(popularMovie);
-        stubTopRatedCandidates();
-        when(movieGenreRepository.findByMovieIdInWithGenre(anyCollection()))
-                .thenReturn(List.of(new MovieGenre(popularMovie, drama)));
+        inCatalog(popularMovie);
+        genreLinks = List.of(new MovieGenre(popularMovie, drama));
 
         RecommendationRequestDto request = new RecommendationRequestDto(List.of("any"), "any", 5);
 
@@ -1352,7 +1287,7 @@ class RecommendationServiceTest {
         assertEquals(firstResults.size(), secondResults.size());
         assertEquals(firstResults.getFirst().getTmdbId(), secondResults.getFirst().getTmdbId());
         verify(catalogIngestionService, times(1)).ensureCatalogSeeded();
-        verify(movieRepository, times(1)).findRecommendationReadyPopularMovies(anyDouble(), any(Pageable.class));
+        verify(movieRepository, times(1)).findRecommendationReadyMovies(anyDouble());
     }
 
     @Test
@@ -1362,10 +1297,8 @@ class RecommendationServiceTest {
         popularMovie.setMovieRating(8.0);
         Genre drama = TestFixtures.genre(72L, 18, "Drama");
 
-        stubPopularCandidates(popularMovie);
-        stubTopRatedCandidates();
-        when(movieGenreRepository.findByMovieIdInWithGenre(anyCollection()))
-                .thenReturn(List.of(new MovieGenre(popularMovie, drama)));
+        inCatalog(popularMovie);
+        genreLinks = List.of(new MovieGenre(popularMovie, drama));
 
         RecommendationRequestDto firstRequest = new RecommendationRequestDto(List.of("any"), "any", 5);
         firstRequest.setRefreshToken("rotation-a");
@@ -1397,14 +1330,13 @@ class RecommendationServiceTest {
         Genre thriller = TestFixtures.genre(73L, 53, "Thriller");
         Genre comedy = TestFixtures.genre(74L, 35, "Comedy");
 
-        stubGenreCandidates(thrillerCandidate);
-        stubPopularCandidates(comedyCandidate, thrillerCandidate);
-        stubTopRatedCandidates(comedyCandidate, thrillerCandidate);
-        when(movieGenreRepository.findByMovieIdInWithGenre(anyCollection()))
-                .thenReturn(List.of(
+        inCatalog(thrillerCandidate);
+        inCatalog(comedyCandidate, thrillerCandidate);
+        inCatalog(comedyCandidate, thrillerCandidate);
+        genreLinks = List.of(
                         new MovieGenre(thrillerCandidate, thriller),
                         new MovieGenre(comedyCandidate, comedy)
-                ));
+                );
 
         RecommendationRequestDto request = new RecommendationRequestDto(List.of("any"), "any", 5);
         request.setStarterGenres(List.of("thriller"));
@@ -1428,8 +1360,7 @@ class RecommendationServiceTest {
 
         when(watchlistRepository.findByUserIdWithDetails(1L)).thenReturn(List.of(entry));
         when(reviewRepository.findByUserIdWithDetails(1L)).thenReturn(List.of());
-        when(movieGenreRepository.findByMovieIdInWithGenre(anyCollection()))
-                .thenReturn(List.of(new MovieGenre(thriller, thrillerGenre)));
+        genreLinks = List.of(new MovieGenre(thriller, thrillerGenre));
 
         SoloRecommendationRequestDto soloRequest = new SoloRecommendationRequestDto();
         soloRequest.setMoods(List.of("any"));
@@ -1450,10 +1381,8 @@ class RecommendationServiceTest {
         Movie popular = TestFixtures.movie(201L, 2001, "Timer Popular");
         popular.setMovieRating(7.5);
         popular.setPopularity(200.0);
-        stubPopularCandidates(popular);
-        stubTopRatedCandidates();
-        when(movieGenreRepository.findByMovieIdInWithGenre(anyCollection()))
-                .thenReturn(List.of(new MovieGenre(popular, thrillerGenre)));
+        inCatalog(popular);
+        genreLinks = List.of(new MovieGenre(popular, thrillerGenre));
 
         RecommendationRequestDto coldRequest = new RecommendationRequestDto(List.of("any"), "any", 5);
         recommendationService.getColdStartRecommendations(coldRequest);
@@ -1470,8 +1399,7 @@ class RecommendationServiceTest {
         // ── personalized pipeline ──
         when(watchlistRepository.findByUserIdWithDetails(1L)).thenReturn(List.of());
         when(watchlistRepository.findMovieIdsByUserIdAndStatus(1L, WatchListStatus.WATCHED)).thenReturn(List.of());
-        stubPopularCandidates(popular);
-        stubTopRatedCandidates();
+        inCatalog(popular);
 
         RecommendationRequestDto personalizedRequest = new RecommendationRequestDto(List.of("any"), "any", 5);
         recommendationService.getRecommendations(user, personalizedRequest);
@@ -1493,10 +1421,8 @@ class RecommendationServiceTest {
         popular.setMovieRating(8.0);
         Genre drama = TestFixtures.genre(81L, 18, "Drama");
 
-        stubPopularCandidates(popular);
-        stubTopRatedCandidates();
-        when(movieGenreRepository.findByMovieIdInWithGenre(anyCollection()))
-                .thenReturn(List.of(new MovieGenre(popular, drama)));
+        inCatalog(popular);
+        genreLinks = List.of(new MovieGenre(popular, drama));
 
         RecommendationRequestDto request = new RecommendationRequestDto(List.of("any"), "any", 5);
 
@@ -1528,10 +1454,8 @@ class RecommendationServiceTest {
         when(watchlistRepository.findByUserIdWithDetails(1L)).thenReturn(List.of());
         when(watchlistRepository.findMovieIdsByUserIdAndStatus(1L, WatchListStatus.WATCHED)).thenReturn(List.of());
         when(reviewRepository.findByUserIdWithDetails(1L)).thenReturn(List.of());
-        stubPopularCandidates(popular);
-        stubTopRatedCandidates();
-        when(movieGenreRepository.findByMovieIdInWithGenre(anyCollection()))
-                .thenReturn(List.of(new MovieGenre(popular, thriller)));
+        inCatalog(popular);
+        genreLinks = List.of(new MovieGenre(popular, thriller));
 
         RecommendationRequestDto request = new RecommendationRequestDto(List.of("any"), "any", 5);
 
@@ -1555,31 +1479,10 @@ class RecommendationServiceTest {
                 "Expected a user profile cache hit on second call");
     }
 
-    private void stubGenreCandidates(Movie... movies) {
-        lenient().when(movieGenreRepository.findDistinctRecommendationReadyMoviesByGenreNames(anyCollection(), anyDouble(), any(Pageable.class)))
-                .thenReturn(List.of(movies));
-        lenient().when(movieGenreRepository.findDistinctRecommendationReadyMoviesByGenreNamesExcluding(
-                anyCollection(),
-                anyDouble(),
-                anyCollection(),
-                any(Pageable.class)
-        )).thenReturn(List.of(movies));
-    }
-
-    private void stubPopularCandidates(Movie... movies) {
-        lenient().when(movieRepository.findRecommendationReadyPopularMovies(anyDouble(), any(Pageable.class)))
-                .thenReturn(List.of(movies));
-        lenient().when(movieRepository.findRecommendationReadyPopularMoviesExcluding(anyDouble(), anyCollection(), any(Pageable.class)))
-                .thenReturn(List.of(movies));
-    }
-
-    private void stubTopRatedCandidates(Movie... movies) {
-        lenient().when(movieRepository.findRecommendationReadyTopRatedMovies(
-                        anyDouble(), anyDouble(), anyDouble(), any(Pageable.class)))
-                .thenReturn(List.of(movies));
-        lenient().when(movieRepository.findRecommendationReadyTopRatedMoviesExcluding(
-                        anyDouble(), anyDouble(), anyDouble(), anyCollection(), any(Pageable.class)))
-                .thenReturn(List.of(movies));
+    private void inCatalog(Movie... movies) {
+        for (Movie movie : movies) {
+            catalogFilms.put(movie.getId(), movie);
+        }
     }
 
     private CatalogRecommendation runtimeRecommendation(

@@ -78,85 +78,6 @@ public interface MovieRepository extends JpaRepository<Movie, Long> {
 
     @Query("""
             SELECT m FROM Movie m
-            WHERE m.popularity IS NOT NULL
-              AND m.movieRating IS NOT NULL
-              AND m.movieRating >= :minimumRating
-              AND m.runtime IS NOT NULL
-              AND LENGTH(TRIM(COALESCE(m.posterPath, ''))) > 0
-              AND m.releaseDate IS NOT NULL
-              AND LENGTH(TRIM(COALESCE(m.overview, ''))) > 0
-            ORDER BY m.popularity DESC, m.movieRating DESC, m.cachedAt DESC
-            """)
-    List<Movie> findRecommendationReadyPopularMovies(@Param("minimumRating") double minimumRating, Pageable pageable);
-
-    @Query("""
-            SELECT m FROM Movie m
-            WHERE m.id NOT IN :excludedMovieIds
-              AND m.popularity IS NOT NULL
-              AND m.movieRating IS NOT NULL
-              AND m.movieRating >= :minimumRating
-              AND m.runtime IS NOT NULL
-              AND LENGTH(TRIM(COALESCE(m.posterPath, ''))) > 0
-              AND m.releaseDate IS NOT NULL
-              AND LENGTH(TRIM(COALESCE(m.overview, ''))) > 0
-            ORDER BY m.popularity DESC, m.movieRating DESC, m.cachedAt DESC
-            """)
-    List<Movie> findRecommendationReadyPopularMoviesExcluding(
-            @Param("minimumRating") double minimumRating,
-            @Param("excludedMovieIds") Collection<Long> excludedMovieIds,
-            Pageable pageable
-    );
-
-    @Query("""
-            SELECT m FROM Movie m
-            WHERE m.movieRating IS NOT NULL
-              AND m.movieRating >= :minimumRating
-              AND m.runtime IS NOT NULL
-              AND LENGTH(TRIM(COALESCE(m.posterPath, ''))) > 0
-              AND m.releaseDate IS NOT NULL
-              AND LENGTH(TRIM(COALESCE(m.overview, ''))) > 0
-            ORDER BY (CASE WHEN CAST(:priorWeight AS Double) <= 0.0 THEN m.movieRating
-                           ELSE ((CAST(COALESCE(m.voteCount, 0) AS Double) * m.movieRating
-                                  + CAST(:priorWeight AS Double) * CAST(:priorMean AS Double))
-                                 / (CAST(COALESCE(m.voteCount, 0) AS Double)
-                                    + CAST(:priorWeight AS Double))) END) DESC,
-                     m.popularity DESC,
-                     m.cachedAt DESC
-            """)
-    List<Movie> findRecommendationReadyTopRatedMovies(
-            @Param("minimumRating") double minimumRating,
-            @Param("priorMean") double priorMean,
-            @Param("priorWeight") double priorWeight,
-            Pageable pageable
-    );
-
-    @Query("""
-            SELECT m FROM Movie m
-            WHERE m.id NOT IN :excludedMovieIds
-              AND m.movieRating IS NOT NULL
-              AND m.movieRating >= :minimumRating
-              AND m.runtime IS NOT NULL
-              AND LENGTH(TRIM(COALESCE(m.posterPath, ''))) > 0
-              AND m.releaseDate IS NOT NULL
-              AND LENGTH(TRIM(COALESCE(m.overview, ''))) > 0
-            ORDER BY (CASE WHEN CAST(:priorWeight AS Double) <= 0.0 THEN m.movieRating
-                           ELSE ((CAST(COALESCE(m.voteCount, 0) AS Double) * m.movieRating
-                                  + CAST(:priorWeight AS Double) * CAST(:priorMean AS Double))
-                                 / (CAST(COALESCE(m.voteCount, 0) AS Double)
-                                    + CAST(:priorWeight AS Double))) END) DESC,
-                     m.popularity DESC,
-                     m.cachedAt DESC
-            """)
-    List<Movie> findRecommendationReadyTopRatedMoviesExcluding(
-            @Param("minimumRating") double minimumRating,
-            @Param("priorMean") double priorMean,
-            @Param("priorWeight") double priorWeight,
-            @Param("excludedMovieIds") Collection<Long> excludedMovieIds,
-            Pageable pageable
-    );
-
-    @Query("""
-            SELECT m FROM Movie m
             WHERE m.movieRating IS NOT NULL
               AND m.movieRating >= :minimumRating
               AND m.runtime IS NOT NULL
@@ -165,21 +86,6 @@ public interface MovieRepository extends JpaRepository<Movie, Long> {
               AND LENGTH(TRIM(COALESCE(m.overview, ''))) > 0
             """)
     List<Movie> findRecommendationReadyMovies(@Param("minimumRating") double minimumRating);
-
-    @Query("""
-            SELECT m FROM Movie m
-            WHERE m.id NOT IN :excludedMovieIds
-              AND m.movieRating IS NOT NULL
-              AND m.movieRating >= :minimumRating
-              AND m.runtime IS NOT NULL
-              AND LENGTH(TRIM(COALESCE(m.posterPath, ''))) > 0
-              AND m.releaseDate IS NOT NULL
-              AND LENGTH(TRIM(COALESCE(m.overview, ''))) > 0
-            """)
-    List<Movie> findRecommendationReadyMoviesExcluding(
-            @Param("minimumRating") double minimumRating,
-            @Param("excludedMovieIds") Collection<Long> excludedMovieIds
-    );
 
     @Query("""
             SELECT m FROM Movie m

@@ -4,6 +4,7 @@ import com.atlasmind.atlaswatch.models.Movie;
 import org.springframework.stereotype.Component;
 
 import java.util.*;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 @Component
@@ -21,6 +22,23 @@ class ContentSimilarityService {
             List<Movie> candidateMovies,
             Map<Long, List<String>> keywordsByMovieId
     ) {
+        PlotWords.Vocabulary vocabulary = new PlotWords.Vocabulary();
+        return rankCandidates(seedMovies, candidateMovies, vocabulary, movie -> vocabulary.encode(tokenizeContent(
+                movie.getOverview(), keywordsByMovieId.getOrDefault(movie.getId(), List.of()))));
+    }
+
+    /**
+     * Ranks films by how much their words resemble those of the seed films. Rare words count
+     * for more than common ones (TF-IDF with cosine similarity).
+     *
+     * @param wordsOf must use the given vocabulary
+     */
+    List<PreparedCandidate> rankCandidates(
+            List<Movie> seedMovies,
+            List<Movie> candidateMovies,
+            PlotWords.Vocabulary vocabulary,
+            Function<Movie, PlotWords> wordsOf
+    ) {
         if (seedMovies == null || seedMovies.isEmpty() || candidateMovies == null || candidateMovies.isEmpty()) {
             return List.of();
         }
@@ -29,175 +47,76 @@ class ContentSimilarityService {
                 .map(Movie::getId)
                 .filter(Objects::nonNull)
                 .collect(Collectors.toCollection(LinkedHashSet::new));
-
-        Map<Long, List<String>> tokensByMovieId = new LinkedHashMap<>();
-        for (Movie seedMovie : seedMovies) {
-            tokensByMovieId.put(
-                    seedMovie.getId(),
-                    tokenizeContent(seedMovie.getOverview(), keywordsByMovieId.getOrDefault(seedMovie.getId(), List.of()))
-            );
-        }
-        for (Movie candidateMovie : candidateMovies) {
-            if (candidateMovie == null || candidateMovie.getId() == null || seedMovieIds.contains(candidateMovie.getId())) {
-                continue;
-            }
-
-            List<String> tokens = tokenizeContent(
-                    candidateMovie.getOverview(),
-                    keywordsByMovieId.getOrDefault(candidateMovie.getId(), List.of())
-            );
-            if (!tokens.isEmpty()) {
-                tokensByMovieId.put(candidateMovie.getId(), tokens);
-            }
-        }
-
-        Map<String, Double> inverseDocumentFrequency = computeInverseDocumentFrequency(tokensByMovieId.values());
-        Map<String, Double> seedProfileVector = averageVectors(seedMovies.stream()
-                .map(Movie::getId)
-                .map(tokensByMovieId::get)
-                .filter(tokens -> tokens != null && !tokens.isEmpty())
-                .map(tokens -> buildTfIdfVector(tokens, inverseDocumentFrequency))
-                .toList());
-
-        if (seedProfileVector.isEmpty()) {
+        List<PlotWords> seeds = seedMovies.stream().map(wordsOf).filter(words -> words.total() > 0).toList();
+        if (seeds.isEmpty()) {
             return List.of();
         }
-
-        return candidateMovies.stream()
-                .filter(Objects::nonNull)
-                .filter(movie -> movie.getId() != null && !seedMovieIds.contains(movie.getId()))
-                .map(movie -> {
-                    Map<String, Double> candidateVector = buildTfIdfVector(
-                            tokensByMovieId.getOrDefault(movie.getId(), List.of()),
-                            inverseDocumentFrequency
-                    );
-                    return new PreparedCandidate(movie, cosineSimilarity(seedProfileVector, candidateVector));
-                })
-                .filter(candidate -> candidate.contentSimilarityScore() >= RecommendationScorer.MIN_CONTENT_SIMILARITY_SCORE)
-                .sorted(Comparator
-                        .comparingDouble(PreparedCandidate::contentSimilarityScore).reversed()
-                        .thenComparing(candidate -> candidate.movie().getMovieRating(), Comparator.nullsLast(Comparator.reverseOrder()))
-                        .thenComparing(candidate -> candidate.movie().getPopularity(), Comparator.nullsLast(Comparator.reverseOrder())))
+        List<Movie> movies = candidateMovies.stream()
+                .filter(movie -> movie != null && movie.getId() != null && !seedMovieIds.contains(movie.getId()))
                 .toList();
-    }
+        List<PlotWords> candidates = movies.stream().map(wordsOf).toList();
 
-    private Map<String, Double> computeInverseDocumentFrequency(Collection<List<String>> documents) {
-        if (documents == null || documents.isEmpty()) {
-            return Map.of();
-        }
-
-        Map<String, Integer> documentFrequency = new HashMap<>();
-        int documentCount = 0;
-
-        for (List<String> document : documents) {
-            if (document == null || document.isEmpty()) {
-                continue;
-            }
-
-            documentCount++;
-            new LinkedHashSet<>(document).forEach(term -> documentFrequency.merge(term, 1, Integer::sum));
-        }
-
-        if (documentCount == 0) {
-            return Map.of();
-        }
-
-        Map<String, Double> inverseDocumentFrequency = new HashMap<>();
-        for (Map.Entry<String, Integer> entry : documentFrequency.entrySet()) {
-            inverseDocumentFrequency.put(
-                    entry.getKey(),
-                    Math.log((double) (documentCount + 1) / (entry.getValue() + 1)) + 1.0
-            );
-        }
-        return inverseDocumentFrequency;
-    }
-
-    private Map<String, Double> buildTfIdfVector(List<String> tokens, Map<String, Double> inverseDocumentFrequency) {
-        if (tokens == null || tokens.isEmpty() || inverseDocumentFrequency == null || inverseDocumentFrequency.isEmpty()) {
-            return Map.of();
-        }
-
-        Map<String, Integer> termFrequency = new HashMap<>();
-        for (String token : tokens) {
-            termFrequency.merge(token, 1, Integer::sum);
-        }
-
-        int totalTerms = tokens.size();
-        if (totalTerms == 0) {
-            return Map.of();
-        }
-
-        Map<String, Double> vector = new HashMap<>();
-        for (Map.Entry<String, Integer> entry : termFrequency.entrySet()) {
-            double tf = (double) entry.getValue() / totalTerms;
-            double idf = inverseDocumentFrequency.getOrDefault(entry.getKey(), 0.0);
-            double tfIdf = tf * idf;
-            if (tfIdf > 0.0) {
-                vector.put(entry.getKey(), tfIdf);
+        double[] rarity = rarityOfWords(seeds, candidates, vocabulary.size());
+        double[] seedProfile = new double[rarity.length];
+        for (PlotWords seed : seeds) {
+            for (int index = 0; index < seed.ids().length; index++) {
+                int word = seed.ids()[index];
+                seedProfile[word] += weight(seed, index, rarity) / seeds.size();
             }
         }
+        double seedMagnitude = Math.sqrt(Arrays.stream(seedProfile).map(value -> value * value).sum());
 
-        return vector;
-    }
-
-    private Map<String, Double> averageVectors(List<Map<String, Double>> vectors) {
-        if (vectors == null || vectors.isEmpty()) {
-            return Map.of();
-        }
-
-        Map<String, Double> summedVector = new HashMap<>();
-        for (Map<String, Double> vector : vectors) {
-            if (vector == null || vector.isEmpty()) {
-                continue;
-            }
-
-            for (Map.Entry<String, Double> entry : vector.entrySet()) {
-                summedVector.merge(entry.getKey(), entry.getValue(), Double::sum);
+        List<PreparedCandidate> ranked = new ArrayList<>();
+        for (int position = 0; position < movies.size(); position++) {
+            double similarity = cosineSimilarity(candidates.get(position), seedProfile, seedMagnitude, rarity);
+            if (similarity >= RecommendationScorer.MIN_CONTENT_SIMILARITY_SCORE) {
+                ranked.add(new PreparedCandidate(movies.get(position), similarity));
             }
         }
-
-        if (summedVector.isEmpty()) {
-            return Map.of();
-        }
-
-        int vectorCount = Math.max(1, vectors.size());
-        Map<String, Double> averagedVector = new HashMap<>();
-        for (Map.Entry<String, Double> entry : summedVector.entrySet()) {
-            averagedVector.put(entry.getKey(), entry.getValue() / vectorCount);
-        }
-        return averagedVector;
+        ranked.sort(Comparator
+                .comparingDouble(PreparedCandidate::contentSimilarityScore).reversed()
+                .thenComparing(candidate -> candidate.movie().getMovieRating(), Comparator.nullsLast(Comparator.reverseOrder()))
+                .thenComparing(candidate -> candidate.movie().getPopularity(), Comparator.nullsLast(Comparator.reverseOrder())));
+        return ranked;
     }
 
-    private double cosineSimilarity(Map<String, Double> leftVector, Map<String, Double> rightVector) {
-        if (leftVector == null || leftVector.isEmpty() || rightVector == null || rightVector.isEmpty()) {
-            return 0.0;
+    private double[] rarityOfWords(List<PlotWords> seeds, List<PlotWords> candidates, int vocabularySize) {
+        int[] filmsWithWord = new int[vocabularySize];
+        int films = 0;
+        for (List<PlotWords> group : List.of(seeds, candidates)) {
+            for (PlotWords words : group) {
+                films += words.total() > 0 ? 1 : 0;
+                for (int word : words.ids()) {
+                    filmsWithWord[word]++;
+                }
+            }
         }
+        double[] rarity = new double[vocabularySize];
+        for (int word = 0; word < vocabularySize; word++) {
+            rarity[word] = Math.log((double) (films + 1) / (filmsWithWord[word] + 1)) + 1.0;
+        }
+        return rarity;
+    }
 
+    private double weight(PlotWords words, int index, double[] rarity) {
+        return (double) words.counts()[index] / words.total() * rarity[words.ids()[index]];
+    }
+
+    private double cosineSimilarity(PlotWords words, double[] seedProfile, double seedMagnitude, double[] rarity) {
         double dotProduct = 0.0;
-        for (Map.Entry<String, Double> entry : leftVector.entrySet()) {
-            dotProduct += entry.getValue() * rightVector.getOrDefault(entry.getKey(), 0.0);
+        double squares = 0.0;
+        for (int index = 0; index < words.ids().length; index++) {
+            double weight = weight(words, index, rarity);
+            dotProduct += weight * seedProfile[words.ids()[index]];
+            squares += weight * weight;
         }
-
-        if (dotProduct <= 0.0) {
+        if (dotProduct <= 0.0 || seedMagnitude == 0.0) {
             return 0.0;
         }
-
-        double leftMagnitude = Math.sqrt(leftVector.values().stream()
-                .mapToDouble(value -> value * value)
-                .sum());
-        double rightMagnitude = Math.sqrt(rightVector.values().stream()
-                .mapToDouble(value -> value * value)
-                .sum());
-
-        if (leftMagnitude == 0.0 || rightMagnitude == 0.0) {
-            return 0.0;
-        }
-
-        double similarity = dotProduct / (leftMagnitude * rightMagnitude);
-        return Math.max(0.0, Math.min(1.0, similarity));
+        return Math.min(1.0, dotProduct / (seedMagnitude * Math.sqrt(squares)));
     }
 
-    private List<String> tokenizeContent(String text, List<String> keywords) {
+    List<String> tokenizeContent(String text, List<String> keywords) {
         List<String> tokens = new ArrayList<>();
         if (text != null && !text.isBlank()) {
             tokens.addAll(Arrays.stream(text.toLowerCase(Locale.ROOT).split("[^a-z0-9]+"))

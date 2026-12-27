@@ -12,7 +12,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.cache.support.NoOpCacheManager;
 import org.springframework.core.io.ClassPathResource;
-import org.springframework.data.domain.Pageable;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -114,22 +113,21 @@ class PickForMeCatalogBehaviourTest {
         ReviewRepository reviewRepository = stub(ReviewRepository.class);
         when(reviewRepository.findByUserIdWithDetails(any())).thenAnswer(call -> List.copyOf(reviews));
 
+        ContentSimilarityService contentSimilarity = new ContentSimilarityService();
+        RecommendationCatalog films = new RecommendationCatalog(
+                movieRepository, movieGenreRepository, movieKeywordRepository, scorer, contentSimilarity);
+
         return new RecommendationService(
                 stub(WatchlistRepository.class),
                 reviewRepository,
-                movieGenreRepository,
-                movieKeywordRepository,
                 movieRepository,
                 stub(RecommendationImpressionRepository.class),
                 stub(CatalogIngestionService.class),
                 new UserTasteProfileService(),
                 scorer,
                 new RecommendationReasonBuilder(properties),
-                new CandidateRetriever(
-                        movieGenreRepository, movieKeywordRepository, movieRepository, scorer,
-                        new ContentSimilarityService()
-                ),
-                new RecommendationCatalog(movieRepository, movieGenreRepository, movieKeywordRepository),
+                new CandidateRetriever(films, scorer, contentSimilarity),
+                films,
                 ratingsModel,
                 new NoOpCacheManager(),
                 new SimpleMeterRegistry()
@@ -417,68 +415,25 @@ class PickForMeCatalogBehaviourTest {
                 && movie.getOverview() != null && !movie.getOverview().isBlank();
     }
 
-    private static List<Movie> query(Predicate<Movie> filter, Comparator<Movie> order, Collection<Long> excluded, Pageable page) {
-        return MOVIES.stream()
-                .filter(PickForMeCatalogBehaviourTest::isReady)
-                .filter(filter)
-                .filter(movie -> !excluded.contains(movie.getId()))
-                .sorted(order)
-                .limit(page == null ? Long.MAX_VALUE : page.getPageSize())
-                .toList();
-    }
-
     private static Predicate<Movie> inGenres(Collection<String> names) {
         return movie -> GENRES.getOrDefault(movie.getId(), List.of()).stream()
                 .anyMatch(link -> names.contains(link.getGenre().getName().toLowerCase(Locale.ROOT)));
     }
 
-    private static Comparator<Movie> byWeightedRating(double priorMean, double priorWeight) {
-        return Comparator.comparingDouble((Movie movie) -> {
-            double votes = movie.getVoteCount() == null ? 0 : movie.getVoteCount();
-            return -(votes * movie.getMovieRating() + priorWeight * priorMean) / (votes + priorWeight);
-        }).thenComparing(BY_POPULARITY);
-    }
-
     private static void stubQueries() {
-        Predicate<Movie> everything = movie -> true;
-        Predicate<Movie> hasPopularity = movie -> movie.getPopularity() != null;
-        Comparator<Movie> byId = Comparator.comparing(Movie::getId);
-
-        when(movieRepository.findRecommendationReadyMovies(anyDouble()))
-                .thenAnswer(call -> query(everything, byId, Set.of(), null));
-        when(movieRepository.findRecommendationReadyMoviesExcluding(anyDouble(), anyCollection()))
-                .thenAnswer(call -> query(everything, byId, call.getArgument(1), null));
-        when(movieRepository.findRecommendationReadyPopularMovies(anyDouble(), any()))
-                .thenAnswer(call -> query(hasPopularity, BY_POPULARITY, Set.of(), call.getArgument(1)));
-        when(movieRepository.findRecommendationReadyPopularMoviesExcluding(anyDouble(), anyCollection(), any()))
-                .thenAnswer(call -> query(hasPopularity, BY_POPULARITY, call.getArgument(1), call.getArgument(2)));
-        when(movieRepository.findRecommendationReadyTopRatedMovies(anyDouble(), anyDouble(), anyDouble(), any()))
-                .thenAnswer(call -> query(everything, byWeightedRating(call.getArgument(1), call.getArgument(2)),
-                        Set.of(), call.getArgument(3)));
-        when(movieRepository.findRecommendationReadyTopRatedMoviesExcluding(
-                anyDouble(), anyDouble(), anyDouble(), anyCollection(), any()))
-                .thenAnswer(call -> query(everything, byWeightedRating(call.getArgument(1), call.getArgument(2)),
-                        call.getArgument(3), call.getArgument(4)));
+        when(movieRepository.findRecommendationReadyMovies(anyDouble())).thenAnswer(call -> MOVIES.stream()
+                .filter(PickForMeCatalogBehaviourTest::isReady)
+                .sorted(Comparator.comparing(Movie::getId)).toList());
         when(movieRepository.findByTmdbIdIn(anyCollection())).thenAnswer(call -> {
             Collection<Integer> tmdbIds = call.getArgument(0);
             return MOVIES.stream().filter(movie -> tmdbIds.contains(movie.getTmdbId())).toList();
         });
-        when(movieGenreRepository.findDistinctRecommendationReadyMoviesByGenreNames(anyCollection(), anyDouble(), any()))
-                .thenAnswer(call -> query(inGenres(call.getArgument(0)), BY_POPULARITY, Set.of(), call.getArgument(2)));
-        when(movieGenreRepository.findDistinctRecommendationReadyMoviesByGenreNamesExcluding(
-                anyCollection(), anyDouble(), anyCollection(), any()))
-                .thenAnswer(call -> query(inGenres(call.getArgument(0)), BY_POPULARITY,
-                        call.getArgument(2), call.getArgument(3)));
-        when(movieGenreRepository.findByMovieIdInWithGenre(anyCollection()))
-                .thenAnswer(call -> linksFor(GENRES, call.getArgument(0)));
         when(movieGenreRepository.findGenreLabels(anyCollection()))
                 .thenAnswer(call -> linksFor(GENRES, call.getArgument(0)).stream()
                         .map(link -> new MovieLabel(link.getMovie().getId(), link.getGenre().getName())).toList());
         when(movieKeywordRepository.findKeywordLabels(anyCollection()))
                 .thenAnswer(call -> linksFor(KEYWORDS, call.getArgument(0)).stream()
                         .map(link -> new MovieLabel(link.getMovie().getId(), link.getKeyword().getName())).toList());
-        when(movieKeywordRepository.findByMovieIdInWithKeyword(anyCollection()))
-                .thenAnswer(call -> linksFor(KEYWORDS, call.getArgument(0)));
     }
 
     private static <T> List<T> linksFor(Map<Long, List<T>> links, Collection<Long> movieIds) {
