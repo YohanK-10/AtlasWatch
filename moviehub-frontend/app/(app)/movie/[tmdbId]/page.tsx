@@ -5,6 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useAuth } from "@/components/AuthProvider";
 import FeedbackBanner from "@/components/FeedbackBanner";
 import RemoteImage from "@/components/RemoteImage";
+import Reveal from "@/components/Reveal";
 import StarRating from "@/components/StarRating";
 import StatusPanel from "@/components/StatusPanel";
 import { MovieDetailsSkeleton } from "@/components/Skeletons";
@@ -49,7 +50,7 @@ function movieErrorCopy(error: unknown) {
   if (error instanceof ApiError && error.status === 404) {
     return {
       title: "This movie could not be found",
-      description: "The movie details endpoint returned a not-found response for this TMDB id.",
+      description: "The link may be wrong, or the film may have been removed.",
     };
   }
 
@@ -404,136 +405,167 @@ export default function MovieDetailPage() {
     );
   }
 
-  return (
-    <div className="pb-12">
-      <section className="relative overflow-hidden border-b border-slate-800/60">
-        <RemoteImage
-          src={backdropUrl(movie.backdropPath)}
-          fallbackSrc={BACKDROP_PLACEHOLDER}
-          alt={`${movie.movieTitle} backdrop`}
-          className="absolute inset-0 h-full w-full object-cover"
+  const reviewFields = (
+    <>
+      <textarea
+        value={reviewText}
+        onChange={(event) => setReviewText(event.target.value)}
+        rows={5}
+        placeholder="What worked, what didn't, and would you recommend it?"
+        aria-label="Your review"
+        className="field-textarea"
+        autoFocus
+      />
+      <label className="flex cursor-pointer items-center gap-3 px-1 text-[0.9375rem]">
+        <input
+          type="checkbox"
+          checked={reviewSpoiler}
+          onChange={(event) => setReviewSpoiler(event.target.checked)}
+          className="h-5 w-5 accent-[#0d0d0d]"
         />
-        <div className="absolute inset-0 bg-gradient-to-b from-slate-950/55 via-slate-950/58 to-slate-950" />
-        <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_left,rgba(245,158,11,0.18),transparent_28%)]" />
+        This review contains spoilers
+      </label>
+      {reviewError && <p role="alert" className="field-error">{reviewError}</p>}
+      <div className="flex flex-wrap gap-3">
+        <button type="submit" disabled={savingReview} className="btn-primary">
+          {savingReview ? "Saving..." : hasOwnWrittenReview ? "Update review" : "Post review"}
+        </button>
+        <button type="button" onClick={closeEditor} className="btn-secondary">
+          Cancel
+        </button>
+      </div>
+    </>
+  );
 
-        <div className="app-page relative z-10 pt-8">
-          <button type="button" onClick={() => router.back()} className="btn-ghost mb-6 !px-0 text-sm text-slate-300">
-            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
-            </svg>
-            Back
-          </button>
+  const facts = [
+    ...movieFacts.map((fact) => ({ ...fact, value: fact.value === "Unknown" ? "Not known" : fact.value })),
+    { label: "TMDB score", value: movie.rating > 0 ? `${movie.rating.toFixed(1)} / 10` : "Unrated" },
+    {
+      label: "AtlasWatch score",
+      value: reviewSummary?.averageRating != null ? `${reviewSummary.averageRating.toFixed(1)} / 10` : "No ratings yet",
+    },
+  ];
+  const writtenCount = reviewSummary?.writtenReviewCount ?? reviews.length;
+  const ratingCount = reviewSummary?.totalRatings ?? 0;
 
-          <div className="grid gap-8 pb-10 md:grid-cols-[220px,1fr] lg:grid-cols-[280px,1fr]">
-            <div className="mx-auto w-full max-w-[280px] md:mx-0">
-              <div className="app-surface app-card overflow-hidden p-2">
-                <RemoteImage
-                  src={posterUrl(movie.posterPath)}
-                  fallbackSrc={POSTER_PLACEHOLDER}
-                  alt={movie.movieTitle}
-                  className="aspect-[2/3] w-full rounded-[1.2rem] object-cover"
-                />
-              </div>
+  return (
+    <div className="app-page">
+      {feedback && (
+        <FeedbackBanner
+          tone={feedback.tone}
+          title={feedback.title}
+          message={feedback.message}
+          onDismiss={() => setFeedback(null)}
+        />
+      )}
+
+      <button type="button" onClick={() => router.back()} className="btn-ghost -ml-1 mb-4 !min-h-10 !px-1">
+        <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
+        </svg>
+        Back
+      </button>
+
+      <section className="grid gap-10 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] lg:gap-16">
+        <div className="enter media mx-auto aspect-[2/3] w-full max-w-[17rem] self-start rounded-3xl sm:max-w-[22rem] lg:max-w-none">
+          <RemoteImage
+            src={posterUrl(movie.posterPath)}
+            fallbackSrc={POSTER_PLACEHOLDER}
+            alt={`${movie.movieTitle} poster`}
+            className="h-full w-full object-cover"
+          />
+        </div>
+
+        <div className="enter min-w-0 lg:pt-8" style={{ "--delay": "90ms" } as React.CSSProperties}>
+          <h1 className="app-title">{movie.movieTitle}</h1>
+
+          {movie.genres.length > 0 && (
+            <div className="mt-6 flex flex-wrap gap-2">
+              {movie.genres.map((genre) => (
+                <span key={genre} className="app-pill">
+                  {genre}
+                </span>
+              ))}
             </div>
+          )}
 
-            <div className="space-y-6">
-              <div>
-                <p className="text-xs uppercase tracking-[0.26em] text-amber-300/85">Movie details</p>
-                <h1 className="app-title mt-3 max-w-4xl">{movie.movieTitle}</h1>
-              </div>
+          <p className="mt-6 max-w-2xl text-lg leading-[1.55]">
+            {movie.movieOverview || "No overview was provided for this title."}
+          </p>
 
-              <div className="flex flex-wrap gap-2">
-                {movie.rating > 0 && (
-                  <span className="app-pill border-amber-400/20 bg-amber-400/10 text-amber-100">
-                    <svg className="h-4 w-4 text-amber-400" fill="currentColor" viewBox="0 0 20 20">
-                      <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
-                    </svg>
-                    {movie.rating.toFixed(1)} / 10
-                  </span>
-                )}
-                {movieFacts.map((fact) => (
-                  <span key={fact.label} className="app-pill">
-                    {fact.label}: {fact.value}
-                  </span>
-                ))}
-              </div>
-
-              {movie.genres.length > 0 && (
-                <div className="flex flex-wrap gap-2">
-                  {movie.genres.map((genre) => (
-                    <span
-                      key={genre}
-                      className="rounded-full border border-cyan-400/15 bg-cyan-400/8 px-3 py-1.5 text-xs font-medium text-cyan-100"
-                    >
-                      {genre}
-                    </span>
-                  ))}
-                </div>
-              )}
-
-              <p className="max-w-3xl text-sm leading-7 text-slate-200 sm:text-base">
-                {movie.movieOverview || "No overview was provided for this title."}
-              </p>
-
-              {feedback && (
-                <FeedbackBanner
-                  tone={feedback.tone}
-                  title={feedback.title}
-                  message={feedback.message}
-                  onDismiss={() => setFeedback(null)}
-                />
-              )}
-
-              {isAuthenticated && (
-                <div className="flex flex-wrap gap-3">
-                  {!watchlistAdded ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => void handleAddToWatchlist("PLAN_TO_WATCH")}
-                        disabled={watchlistLoading}
-                        className="btn-primary"
-                      >
-                        Add to watchlist
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleAddToWatchlist("WATCHED")}
-                        disabled={watchlistLoading}
-                        className="btn-secondary"
-                      >
-                        Mark as watched
-                      </button>
-                    </>
-                  ) : (
-                    <span className="app-pill border-emerald-400/20 bg-emerald-500/10 px-4 py-2 text-emerald-100">
-                      Saved in your watchlist
-                    </span>
-                  )}
-                </div>
-              )}
-            </div>
+          <div className="mt-8 flex flex-wrap gap-3">
+            {!isAuthenticated ? (
+              <button type="button" onClick={() => router.push("/login")} className="btn-primary">
+                Log in to save this film
+              </button>
+            ) : !watchlistAdded ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void handleAddToWatchlist("PLAN_TO_WATCH")}
+                  disabled={watchlistLoading}
+                  className="btn-primary"
+                >
+                  Add to watchlist
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleAddToWatchlist("WATCHED")}
+                  disabled={watchlistLoading}
+                  className="btn-secondary"
+                >
+                  Mark as watched
+                </button>
+              </>
+            ) : (
+              <button type="button" onClick={() => router.push("/watchlist")} className="btn-secondary">
+                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.4} aria-hidden="true">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                </svg>
+                Saved in your watchlist
+              </button>
+            )}
           </div>
+
+          <dl className="mt-12 grid grid-cols-2 gap-x-6 gap-y-7 border-t border-line pt-7 xl:grid-cols-4">
+            {facts.map((fact) => (
+              <div key={fact.label}>
+                <dt className="text-sm text-muted">{fact.label}</dt>
+                <dd className="mt-1 text-lg font-medium tracking-[-0.022em]">{fact.value}</dd>
+              </div>
+            ))}
+          </dl>
         </div>
       </section>
-      <section className="app-page grid gap-6 xl:grid-cols-[1.35fr,0.95fr]">
-        <div className="space-y-6">
-          <div className="app-surface app-card p-5 sm:p-6">
-            <div className="mb-5 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-              <div>
-                <h2 className="app-section-title text-[1.5rem]">Community reviews</h2>
-                <p className="app-copy-muted mt-2 text-sm">
-                  {reviewsLoading
-                    ? "Loading reactions..."
-                    : `${reviewSummary?.writtenReviewCount ?? reviews.length} written review${(reviewSummary?.writtenReviewCount ?? reviews.length) === 1 ? "" : "s"} and ${reviewSummary?.totalRatings ?? 0} total rating${(reviewSummary?.totalRatings ?? 0) === 1 ? "" : "s"}`}
-                </p>
-              </div>
-            </div>
 
+      {movie.backdropPath && (
+        <Reveal className="mt-16 lg:mt-24">
+          <div className="media aspect-[16/10] rounded-3xl sm:aspect-[21/9]">
+            <RemoteImage
+              src={backdropUrl(movie.backdropPath)}
+              fallbackSrc={BACKDROP_PLACEHOLDER}
+              alt=""
+              className="h-full w-full object-cover"
+              loading="lazy"
+            />
+          </div>
+        </Reveal>
+      )}
+
+      <section className="mt-16 grid gap-14 lg:mt-24 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)] lg:gap-20">
+        <div className="min-w-0">
+          <h2 className="app-section-title">Reviews</h2>
+          <p className="mt-3 text-muted">
+            {reviewsLoading
+              ? "Loading reviews..."
+              : `${writtenCount} written review${writtenCount === 1 ? "" : "s"}, ${ratingCount} rating${ratingCount === 1 ? "" : "s"}`}
+          </p>
+
+          <div className="mt-8">
             {reviewsLoading ? (
               <div className="space-y-4">
-                <div className="skeleton-block h-28 rounded-[1.2rem]" />
-                <div className="skeleton-block h-28 rounded-[1.2rem]" />
+                <div className="skeleton-block h-28" />
+                <div className="skeleton-block h-28" />
               </div>
             ) : reviewsError ? (
               <StatusPanel
@@ -550,102 +582,69 @@ export default function MovieDetailPage() {
                 title="No written reviews yet"
                 description={
                   isAuthenticated
-                    ? "This movie has ratings, but no one has written a review yet."
-                    : "This movie has no written reviews yet. Sign in if you want to leave the first one."
+                    ? "Seen it? Say what you thought."
+                    : "Sign in if you want to leave the first one."
                 }
                 actionLabel={isAuthenticated && !hasOwnWrittenReview ? "Write the first review" : undefined}
                 onAction={isAuthenticated && !hasOwnWrittenReview ? openComposer : undefined}
               />
             ) : (
-              <div className="space-y-4">
+              <div className="divide-y divide-line border-y border-line">
                 {reviews.map((review) => {
                   const spoilerHidden = review.containsSpoilers && !showSpoilers.has(review.id);
                   const isOwnReview = myReview?.id === review.id;
 
                   return (
-                    <article
-                      key={review.id}
-                      className="rounded-[1.2rem] border border-slate-700/35 bg-slate-900/55 p-4 sm:p-5"
-                    >
-                      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                        <div className="flex items-center gap-3">
-                          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-br from-amber-400 to-orange-500 text-sm font-bold text-slate-950">
+                    <article key={review.id} className="py-7">
+                      <div className="flex items-start justify-between gap-4">
+                        <div className="flex min-w-0 items-center gap-3">
+                          <div
+                            aria-hidden="true"
+                            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-chip font-medium"
+                          >
                             {review.username[0]?.toUpperCase()}
                           </div>
-                          <div>
-                            <p className="font-semibold text-white">{review.username}</p>
-                            <p className="text-xs text-slate-400">
+                          <div className="min-w-0">
+                            <p className="truncate font-medium">{review.username}</p>
+                            <p className="text-sm text-muted">
                               {formatDate(review.createdAt)}
                               {review.edited ? " (edited)" : ""}
                             </p>
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-2">
+                        <div className="flex shrink-0 items-center gap-2">
                           {isOwnReview && (
                             <button
                               type="button"
-                              onClick={() => {
-                                openInlineEditor();
-                              }}
-                              className="rounded-full border border-slate-700/35 bg-white/5 p-2 text-slate-300 transition hover:bg-white/8 hover:text-white"
+                              onClick={openInlineEditor}
+                              className="flex h-9 w-9 items-center justify-center rounded-full bg-chip transition-colors hover:bg-chip-strong"
                               aria-label="Edit your review"
                             >
-                              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                                <path strokeLinecap="round" strokeLinejoin="round" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+                              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+                                <path strokeLinecap="round" strokeLinejoin="round" d="M4 20h4L19 9l-4-4L4 16v4z" />
                               </svg>
                             </button>
                           )}
-                          <div className="app-pill border-amber-400/20 bg-black/25 text-amber-100">
-                            {review.rating}/10
-                          </div>
+                          <span className="app-pill">{review.rating} / 10</span>
                         </div>
                       </div>
 
                       <div className="mt-4">
                         {isOwnReview && isInlineEditingOwnReview ? (
                           <form onSubmit={handleSubmitReview} className="space-y-4">
-                            <textarea
-                              value={reviewText}
-                              onChange={(event) => setReviewText(event.target.value)}
-                              rows={5}
-                              placeholder="What worked, what didn't, and would you recommend it?"
-                              className="field-textarea"
-                              autoFocus
-                            />
-                            <label className="flex items-center gap-3 rounded-[1rem] border border-slate-700/35 bg-white/3 px-4 py-3 text-sm text-slate-300">
-                              <input
-                                type="checkbox"
-                                checked={reviewSpoiler}
-                                onChange={(event) => setReviewSpoiler(event.target.checked)}
-                                className="h-4 w-4 rounded border-slate-500 bg-slate-900 text-amber-500 focus:ring-amber-400"
-                              />
-                              Mark this review as containing spoilers
-                            </label>
-                            {reviewError && (
-                              <p className="rounded-[1rem] border border-rose-400/18 bg-rose-500/8 px-4 py-3 text-sm text-rose-200">
-                                {reviewError}
-                              </p>
-                            )}
-                            <div className="flex flex-wrap gap-3">
-                              <button type="submit" disabled={savingReview} className="btn-primary">
-                                {savingReview ? "Saving..." : "Update review"}
-                              </button>
-                              <button type="button" onClick={closeEditor} className="btn-secondary">
-                                Cancel
-                              </button>
-                            </div>
+                            {reviewFields}
                           </form>
                         ) : spoilerHidden ? (
                           <button
                             type="button"
                             onClick={() => toggleSpoiler(review.id)}
-                            className="btn-ghost !px-0 text-sm text-amber-200"
+                            className="btn-secondary !min-h-10 !py-2"
                           >
-                            Reveal spoiler review
+                            Contains spoilers. Show review
                           </button>
                         ) : (
-                          <p className="text-sm leading-7 text-slate-200">{review.reviewText}</p>
+                          <p className="whitespace-pre-line break-words leading-[1.6]">{review.reviewText}</p>
                         )}
                       </div>
                     </article>
@@ -656,19 +655,14 @@ export default function MovieDetailPage() {
           </div>
         </div>
 
-        <aside className="space-y-6">
-          <div className="app-surface app-card p-5 sm:p-6">
-            <h2 className="text-xl font-semibold text-white">Your take</h2>
-            <p className="app-copy-muted mt-2 text-sm">
-              Rate the movie on its own, then add a written review only if you want to say more.
-            </p>
+        <aside className="space-y-5 self-start">
+          <div className="app-card on-soft p-6 sm:p-7">
+            <h2 className="app-heading">Your rating</h2>
 
             {!isAuthenticated ? (
-              <div className="mt-5 space-y-4 rounded-[1.2rem] border border-slate-700/35 bg-white/4 p-4">
-                <p className="text-sm leading-7 text-slate-300">
-                  Sign in or create an account to rate this film and join the discussion.
-                </p>
-                <div className="flex flex-wrap gap-3">
+              <>
+                <p className="mt-2 leading-6 text-muted">Log in to rate this film or review it.</p>
+                <div className="mt-5 flex flex-wrap gap-3">
                   <button type="button" onClick={() => router.push("/login")} className="btn-primary">
                     Log in
                   </button>
@@ -676,159 +670,75 @@ export default function MovieDetailPage() {
                     Sign up
                   </button>
                 </div>
-              </div>
+              </>
             ) : (
-              <div className="mt-5 space-y-5">
-                <div className="rounded-[1.2rem] border border-slate-700/35 bg-white/4 p-4">
-                  <p className="text-sm font-semibold text-white">Your rating</p>
-                  <p className="mt-1 text-sm text-slate-400">
-                    {myReview
-                      ? "Your score updates as soon as you tap a different star."
-                      : "Tap a star to save a score even if you do not want to write a review."}
-                  </p>
-                  <div className="mt-4 flex flex-wrap items-center gap-3">
-                    <StarRating
-                      value={ratingInput}
-                      max={10}
-                      onChange={(nextRating) => void handleRatingSelection(nextRating)}
-                      size="lg"
-                      disabled={savingRating}
-                    />
-                    <span className="text-sm text-slate-400">
-                      {savingRating
-                        ? "Saving your rating..."
-                        : ratingInput > 0
-                          ? `${ratingInput}/10`
-                          : "Tap a star to rate"}
-                    </span>
-                  </div>
-                  {!hasOwnWrittenReview && (
-                    <div className="mt-4 flex flex-wrap gap-3">
-                      <button type="button" onClick={openComposer} className="btn-secondary">
-                        {myReview ? "Add written review" : "Write a review too"}
-                      </button>
-                    </div>
-                  )}
-                  {ratingError && (
-                    <p className="mt-4 rounded-[1rem] border border-rose-400/18 bg-rose-500/8 px-4 py-3 text-sm text-rose-200">
-                      {ratingError}
-                    </p>
-                  )}
+              <>
+                <p className="mt-2 leading-6 text-muted" aria-live="polite">
+                  {savingRating
+                    ? "Saving your rating..."
+                    : ratingInput > 0
+                      ? `You gave it ${ratingInput} out of 10.`
+                      : "Tap a star to rate it. You don't have to write anything."}
+                </p>
+                <div className="-ml-0.5 mt-4">
+                  <StarRating
+                    value={ratingInput}
+                    max={10}
+                    onChange={(nextRating) => void handleRatingSelection(nextRating)}
+                    size="lg"
+                    disabled={savingRating}
+                  />
                 </div>
+                {ratingError && <p role="alert" className="field-error">{ratingError}</p>}
 
-                {hasOwnWrittenReview && !isInlineEditingOwnReview ? (
-                  <div className="rounded-[1.2rem] border border-slate-700/35 bg-white/4 p-4">
-                    <p className="text-sm leading-7 text-slate-300">
-                      You already have a written review on this movie. Use the edit icon on your review card to update it.
-                    </p>
-                  </div>
+                {hasOwnWrittenReview ? (
+                  !isInlineEditingOwnReview && (
+                    <button type="button" onClick={openInlineEditor} className="btn-secondary mt-6">
+                      Edit your review
+                    </button>
+                  )
                 ) : editorMode === "composer" ? (
-                  <form onSubmit={handleSubmitReview} className="space-y-4 rounded-[1.2rem] border border-slate-700/35 bg-white/4 p-4">
-                    <div>
-                      <p className="text-sm font-semibold text-white">{hasOwnWrittenReview ? "Update your review" : "Write your review"}</p>
-                      <p className="mt-1 text-sm text-slate-400">Your rating stays separate, but you can edit both together here.</p>
-                    </div>
-                    <textarea
-                      value={reviewText}
-                      onChange={(event) => setReviewText(event.target.value)}
-                      rows={5}
-                      placeholder="What worked, what didn't, and would you recommend it?"
-                      className="field-textarea"
-                    />
-                    <label className="flex items-center gap-3 rounded-[1rem] border border-slate-700/35 bg-white/3 px-4 py-3 text-sm text-slate-300">
-                      <input
-                        type="checkbox"
-                        checked={reviewSpoiler}
-                        onChange={(event) => setReviewSpoiler(event.target.checked)}
-                        className="h-4 w-4 rounded border-slate-500 bg-slate-900 text-amber-500 focus:ring-amber-400"
-                      />
-                      Mark this review as containing spoilers
-                    </label>
-                    {reviewError && (
-                      <p className="rounded-[1rem] border border-rose-400/18 bg-rose-500/8 px-4 py-3 text-sm text-rose-200">
-                        {reviewError}
-                      </p>
-                    )}
-                    <div className="flex flex-wrap gap-3">
-                      <button type="submit" disabled={savingReview} className="btn-primary">
-                        {savingReview ? "Saving..." : hasOwnWrittenReview ? "Update review" : "Post review"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={closeEditor}
-                        className="btn-secondary"
-                      >
-                        Cancel
-                      </button>
-                    </div>
+                  <form onSubmit={handleSubmitReview} className="enter mt-6 space-y-4">
+                    {reviewFields}
                   </form>
-                ) : null}
-              </div>
+                ) : (
+                  <button type="button" onClick={openComposer} className="btn-secondary mt-6">
+                    Write a review
+                  </button>
+                )}
+              </>
             )}
           </div>
 
-          <div className="app-surface app-card p-5 sm:p-6">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <h2 className="text-xl font-semibold text-white">Ratings snapshot</h2>
-                <p className="app-copy-muted mt-2 text-sm">
-                  A simple 1 to 10 breakdown from AtlasWatch users.
-                </p>
-              </div>
-              <div className="flex items-start gap-3">
-                <button
-                  type="button"
-                  onClick={() => setIsRatingsSnapshotExpanded((current) => !current)}
-                  className="rounded-full border border-slate-700/35 bg-white/5 px-3 py-1.5 text-xs font-semibold text-slate-300 transition hover:bg-white/8 hover:text-white"
-                >
-                  {isRatingsSnapshotExpanded ? "Hide breakdown" : "Show breakdown"}
-                </button>
-                <div className="text-right">
-                  <p className="text-2xl font-semibold text-white">
-                    {reviewSummary?.averageRating != null ? reviewSummary.averageRating.toFixed(1) : "-"}
-                  </p>
-                  <p className="text-xs text-slate-400">{reviewSummary?.totalRatings ?? 0} ratings</p>
-                </div>
-              </div>
+          <div className="app-card on-soft p-6 sm:p-7">
+            <div className="flex items-baseline justify-between gap-4">
+              <h2 className="app-heading">All ratings</h2>
+              <p className="text-2xl font-medium tracking-[-0.032em]">
+                {reviewSummary?.averageRating != null ? reviewSummary.averageRating.toFixed(1) : "-"}
+              </p>
             </div>
+            <button
+              type="button"
+              onClick={() => setIsRatingsSnapshotExpanded((current) => !current)}
+              aria-expanded={isRatingsSnapshotExpanded}
+              className="btn-secondary mt-5"
+            >
+              {isRatingsSnapshotExpanded ? "Hide breakdown" : "Show breakdown"}
+            </button>
 
-            {isRatingsSnapshotExpanded ? (
-              <div className="mt-5 space-y-2">
+            {isRatingsSnapshotExpanded && (
+              <div className="enter mt-6 space-y-2.5">
                 {rows.map((row) => (
-                  <div key={row.rating} className="grid grid-cols-[2.2rem,1fr,2.8rem] items-center gap-3">
-                    <span className="text-sm text-slate-300">{row.rating}</span>
-                    <div className="h-2 overflow-hidden rounded-full bg-slate-800">
-                      <div
-                        className="h-full rounded-full bg-gradient-to-r from-amber-400 to-orange-400"
-                        style={{ width: `${(row.count / maxBucket) * 100}%` }}
-                      />
+                  <div key={row.rating} className="grid grid-cols-[1.5rem_1fr_2rem] items-center gap-3 text-sm">
+                    <span>{row.rating}</span>
+                    <div className="h-2 overflow-hidden rounded-full bg-chip-strong">
+                      <div className="h-full rounded-full bg-ink" style={{ width: `${(row.count / maxBucket) * 100}%` }} />
                     </div>
-                    <span className="text-right text-sm text-slate-400">{row.count}</span>
+                    <span className="text-right text-muted">{row.count}</span>
                   </div>
                 ))}
               </div>
-            ) : (
-              <div className="mt-5 rounded-[1rem] border border-slate-700/35 bg-white/4 px-4 py-3">
-                <p className="text-sm text-slate-300">
-                  Expand this card if you want to see the full 1 to 10 rating distribution.
-                </p>
-              </div>
             )}
-          </div>
-
-          <div className="app-surface app-card p-5 sm:p-6">
-            <h2 className="text-xl font-semibold text-white">Quick facts</h2>
-            <div className="mt-5 space-y-3">
-              {movieFacts.map((fact) => (
-                <div
-                  key={fact.label}
-                  className="flex items-center justify-between rounded-[1rem] border border-slate-700/35 bg-white/4 px-4 py-3"
-                >
-                  <span className="text-sm text-slate-400">{fact.label}</span>
-                  <span className="text-sm font-semibold text-white">{fact.value}</span>
-                </div>
-              ))}
-            </div>
           </div>
         </aside>
       </section>

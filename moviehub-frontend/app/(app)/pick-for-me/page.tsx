@@ -1,10 +1,12 @@
 "use client";
 
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/AuthProvider";
 import FeedbackBanner from "@/components/FeedbackBanner";
 import RemoteImage from "@/components/RemoteImage";
+import Reveal from "@/components/Reveal";
 import StatusPanel from "@/components/StatusPanel";
 import {
   ApiError,
@@ -205,6 +207,39 @@ function getRecommendationErrorCopy(error: unknown) {
   };
 }
 
+function formatRuntime(runtime: number | null) {
+  if (!runtime) return null;
+  const hours = Math.floor(runtime / 60);
+  const mins = runtime % 60;
+  return hours > 0 ? `${hours}h ${mins}m` : `${mins}m`;
+}
+
+function pickFacts(pick: RecommendationResponse) {
+  return [
+    pick.releaseDate?.split("-")[0],
+    formatRuntime(pick.runtime) ?? "Unknown runtime",
+    pick.rating && pick.rating > 0 ? `${pick.rating.toFixed(1)} / 10` : null,
+    pick.genres.slice(0, 3).join(", "),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+function Reasons({ reasons }: { reasons: string[] }) {
+  if (reasons.length === 0) return null;
+
+  return (
+    <ul aria-label="Why this film" className="mt-4 space-y-1.5 text-[0.9375rem] leading-[1.45]">
+      {reasons.map((reason) => (
+        <li key={reason} className="flex gap-2.5">
+          <span aria-hidden="true" className="mt-[0.55em] h-1.5 w-1.5 shrink-0 rounded-full bg-ink" />
+          <span>{reason}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export default function PickForMePage() {
   const router = useRouter();
   const { isAuthenticated } = useAuth();
@@ -263,14 +298,6 @@ export default function PickForMePage() {
   const activeReleaseEras = useMemo(
     () => RELEASE_ERA_OPTIONS.filter((option) => selectedReleaseEras.includes(option.value)),
     [selectedReleaseEras]
-  );
-  const activeStarterGenres = useMemo(
-    () => STARTER_GENRE_OPTIONS.filter((genre) => starterGenres.includes(genre)),
-    [starterGenres]
-  );
-  const activeStarterKeywords = useMemo(
-    () => STARTER_KEYWORD_OPTIONS.filter((keyword) => starterKeywords.includes(keyword)),
-    [starterKeywords]
   );
   const selectionSummary = useMemo(() => {
     const moodSummary =
@@ -512,21 +539,6 @@ export default function PickForMePage() {
     });
   };
 
-  const formatRuntime = (runtime: number | null) => {
-    if (!runtime) return "Unknown runtime";
-    const hours = Math.floor(runtime / 60);
-    const mins = runtime % 60;
-    return hours > 0 ? `${hours}h ${mins}m` : `${mins}m`;
-  };
-
-  const loadingTitle = isAuthenticated
-    ? "Building your personalized shortlist"
-    : "Scanning the wider catalog for strong fits";
-
-  const loadingDescription = isAuthenticated
-    ? `AtlasWatch is ranking up to ${limit} picks for ${selectionSummary}, while blending in your ratings, reviews, and watchlist signals.`
-    : `AtlasWatch is pulling up to ${limit} wider-catalog picks for ${selectionSummary}.${activeStarterGenres.length > 0 || activeStarterKeywords.length > 0 || seedTmdbIds.length > 0 ? " Your starter hints are being folded into this cold-start pass." : " Sign in anytime to fold your personal taste into the ranking."}`;
-
   const topPick = results[0];
   const remainingPicks = results.slice(1);
 
@@ -556,286 +568,12 @@ export default function PickForMePage() {
     );
   }
 
+  const nothingChosen =
+    selectedMoods.includes("any") && runtimePreference === "any" && selectedReleaseEras.includes("any");
+  const hintCount = starterGenres.length + starterKeywords.length + seedTmdbIds.length;
+
   return (
-    <div className="app-page space-y-8">
-      <section className="app-surface app-card overflow-hidden p-6 sm:p-8">
-        <div className="grid gap-8 lg:grid-cols-[1.05fr,0.95fr]">
-          <div>
-            <p className="text-xs uppercase tracking-[0.26em] text-amber-300/85">Recommended for you</p>
-            <h1 className="app-title mt-3 max-w-3xl">Tell AtlasWatch what feels right today.</h1>
-            <p className="app-copy-soft mt-4 max-w-2xl text-sm leading-7 sm:text-base">
-              AtlasWatch narrows the wider movie catalog into a short, explainable list. When you are signed in,
-              it also folds in your ratings, reviews, and watchlist signals before ranking the final picks.
-            </p>
-
-            <div className="mt-5 flex flex-wrap gap-2">
-              <span
-                className={`app-pill ${
-                  isAuthenticated
-                    ? "border-emerald-400/18 bg-emerald-400/10 text-emerald-100"
-                    : "border-cyan-400/18 bg-cyan-400/10 text-cyan-100"
-                }`}
-              >
-                {isAuthenticated ? "Personalized mode" : "Preview mode"}
-              </span>
-              <span className="app-pill bg-black/20">{activeRuntime.label}</span>
-              <span className="app-pill bg-black/20">
-                {activeReleaseEras.map((option) => option.label).join(" / ")}
-              </span>
-              {activeMoods.slice(0, 3).map((option) => (
-                <span key={option.value} className="app-pill bg-black/20">
-                  {option.label}
-                </span>
-              ))}
-              {!isAuthenticated && activeStarterGenres.slice(0, 2).map((genre) => (
-                <span key={genre} className="app-pill border-cyan-400/15 bg-cyan-400/8 text-cyan-100">
-                  {formatStarterLabel(genre)}
-                </span>
-              ))}
-              {!isAuthenticated && activeStarterKeywords.slice(0, 2).map((keyword) => (
-                <span key={keyword} className="app-pill border-cyan-400/15 bg-cyan-400/8 text-cyan-100">
-                  {formatStarterLabel(keyword)}
-                </span>
-              ))}
-            </div>
-
-            <div className="mt-6 grid gap-3 sm:grid-cols-3">
-              <div className="rounded-[1.2rem] border border-slate-700/35 bg-white/5 p-4">
-                <p className="text-sm font-semibold text-white">Current vibe</p>
-                <p className="mt-2 text-sm text-slate-300">
-                  {activeMoods.map((option) => option.label).join(", ")}
-                </p>
-                <p className="mt-1 text-sm text-slate-400">
-                  {activeMoods.length === 1
-                    ? activeMoods[0]?.description
-                    : "AtlasWatch blends all selected moods into one recommendation pass."}
-                </p>
-              </div>
-              <div className="rounded-[1.2rem] border border-slate-700/35 bg-white/5 p-4">
-                <p className="text-sm font-semibold text-white">Runtime lens</p>
-                <p className="mt-2 text-sm text-slate-300">{activeRuntime.label}</p>
-                <p className="mt-1 text-sm text-slate-400">{activeRuntime.description}</p>
-              </div>
-              <div className="rounded-[1.2rem] border border-slate-700/35 bg-white/5 p-4">
-                <p className="text-sm font-semibold text-white">Release era</p>
-                <p className="mt-2 text-sm text-slate-300">
-                  {activeReleaseEras.map((option) => option.label).join(", ")}
-                </p>
-                <p className="mt-1 text-sm text-slate-400">
-                  {selectedReleaseEras.includes("any")
-                    ? "Release year is not part of the decision."
-                    : "Only movies from the selected periods are eligible."}
-                </p>
-              </div>
-            </div>
-
-            {isAuthenticated ? (
-              <div className="mt-5 rounded-[1.2rem] border border-emerald-400/20 bg-emerald-400/8 p-4">
-                <p className="text-sm font-semibold text-emerald-100">Personalized ranking is active</p>
-                <p className="mt-2 text-sm text-emerald-50/85">
-                  AtlasWatch is blending your saved watchlist, review history, and past ratings before it orders the final shortlist.
-                </p>
-              </div>
-            ) : (
-              <div className="mt-5 rounded-[1.2rem] border border-cyan-400/20 bg-cyan-400/8 p-4">
-                <p className="text-sm font-semibold text-cyan-100">Browsing without an account</p>
-                <p className="mt-2 text-sm text-cyan-50/85">
-                  You are seeing wider-catalog picks. Sign in if you want AtlasWatch to blend in your own ratings,
-                  reviews, and watchlist taste signals.
-                </p>
-                <p className="mt-2 text-sm text-cyan-50/70">
-                  You can also give AtlasWatch a few starter genres, themes, or seed movies below to make the first shortlist less generic.
-                </p>
-                <div className="mt-4 flex flex-wrap gap-3">
-                  <button type="button" onClick={() => router.push("/login")} className="btn-secondary">
-                    Sign in
-                  </button>
-                  <button type="button" onClick={() => router.push("/register")} className="btn-secondary">
-                    Create account
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-
-          <form onSubmit={handleSubmit} className="rounded-[1.5rem] border border-slate-700/35 bg-white/4 p-5 sm:p-6">
-            <div>
-              <p className="text-sm font-semibold text-white">1. What kind of vibe are you after?</p>
-              <p className="mt-2 text-sm text-slate-400">Choose one or more. AtlasWatch will blend them together.</p>
-              <p className="mt-1 text-xs text-slate-400">
-                Moods are matched by each film&apos;s genres, keywords and plot summary, so some films will be missed or feel off.
-              </p>
-              <div className="mt-4 flex flex-wrap gap-2">
-                {MOOD_OPTIONS.map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    onClick={() => toggleMood(option.value)}
-                    className={`rounded-full px-4 py-2 text-sm font-semibold transition ${
-                      selectedMoods.includes(option.value)
-                        ? "bg-amber-400/14 text-amber-100"
-                        : "border border-slate-700/35 bg-white/5 text-slate-300 hover:bg-white/8 hover:text-white"
-                    }`}
-                  >
-                    {option.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="mt-6">
-              <p className="text-sm font-semibold text-white">2. How much time do you have?</p>
-              <div className="mt-4 grid gap-2 sm:grid-cols-2">
-                {RUNTIME_OPTIONS.map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    onClick={() => setRuntimePreference(option.value)}
-                    className={`rounded-[1rem] border px-4 py-3 text-left transition ${
-                      runtimePreference === option.value
-                        ? "border-amber-400/28 bg-amber-400/8 text-amber-100"
-                        : "border-slate-700/35 bg-white/5 text-slate-300 hover:bg-white/8 hover:text-white"
-                    }`}
-                  >
-                    <p className="text-sm font-semibold">{option.label}</p>
-                    <p className="mt-1 text-sm text-slate-400">{option.description}</p>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="mt-6">
-              <p className="text-sm font-semibold text-white">3. Which release eras are you open to?</p>
-              <p className="mt-2 text-sm text-slate-400">Optional. Choose one or more decades; AtlasWatch will treat them as a strict filter.</p>
-              <div className="mt-4 flex flex-wrap gap-2">
-                {RELEASE_ERA_OPTIONS.map((option) => (
-                  <button
-                    key={option.value}
-                    type="button"
-                    onClick={() => toggleReleaseEra(option.value)}
-                    aria-pressed={selectedReleaseEras.includes(option.value)}
-                    className={`rounded-full px-4 py-2 text-sm font-semibold transition ${
-                      selectedReleaseEras.includes(option.value)
-                        ? "bg-amber-400/14 text-amber-100"
-                        : "border border-slate-700/35 bg-white/5 text-slate-300 hover:bg-white/8 hover:text-white"
-                    }`}
-                  >
-                    {option.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="mt-6">
-              <label className="mb-2 block text-sm font-semibold text-white" htmlFor="result-limit">
-                4. How many picks should AtlasWatch return?
-              </label>
-              <select
-                id="result-limit"
-                value={limit}
-                onChange={(event) => setLimit(Number(event.target.value))}
-                className="field-select max-w-xs"
-              >
-                {[3, 5, 7, 10].map((option) => (
-                  <option key={option} value={option} className="bg-slate-900">
-                    {option} picks
-                  </option>
-                ))}
-              </select>
-              <p className="mt-2 text-sm text-slate-400">{resultSummary}</p>
-            </div>
-
-            {!isAuthenticated && (
-              <div className="mt-6 space-y-6">
-                <div>
-                  <p className="text-sm font-semibold text-white">5. Give AtlasWatch a few starter genres</p>
-                  <p className="mt-2 text-sm text-slate-400">
-                    Optional. Pick up to five so the first shortlist has a stronger starting shape.
-                  </p>
-                  <div className="mt-4 flex flex-wrap gap-2">
-                    {STARTER_GENRE_OPTIONS.map((genre) => (
-                      <button
-                        key={genre}
-                        type="button"
-                        onClick={() => toggleStarterGenre(genre)}
-                        className={`rounded-full px-4 py-2 text-sm font-semibold transition ${
-                          starterGenres.includes(genre)
-                            ? "border border-cyan-400/30 bg-cyan-400/14 text-cyan-100"
-                            : "border border-slate-700/35 bg-white/5 text-slate-300 hover:bg-white/8 hover:text-white"
-                        }`}
-                      >
-                        {formatStarterLabel(genre)}
-                      </button>
-                    ))}
-                  </div>
-                  <p className="mt-2 text-sm text-slate-500">{starterGenres.length}/5 selected</p>
-                </div>
-
-                <div>
-                  <p className="text-sm font-semibold text-white">6. Add a few story themes</p>
-                  <p className="mt-2 text-sm text-slate-400">
-                    Optional. These help the cold-start ranking distinguish between broad genres.
-                  </p>
-                  <div className="mt-4 flex flex-wrap gap-2">
-                    {STARTER_KEYWORD_OPTIONS.map((keyword) => (
-                      <button
-                        key={keyword}
-                        type="button"
-                        onClick={() => toggleStarterKeyword(keyword)}
-                        className={`rounded-full px-4 py-2 text-sm font-semibold transition ${
-                          starterKeywords.includes(keyword)
-                            ? "border border-cyan-400/30 bg-cyan-400/14 text-cyan-100"
-                            : "border border-slate-700/35 bg-white/5 text-slate-300 hover:bg-white/8 hover:text-white"
-                        }`}
-                      >
-                        {formatStarterLabel(keyword)}
-                      </button>
-                    ))}
-                  </div>
-                  <p className="mt-2 text-sm text-slate-500">{starterKeywords.length}/10 selected</p>
-                </div>
-
-                <div>
-                  <label className="mb-2 block text-sm font-semibold text-white" htmlFor="starter-seed-movies">
-                    7. Seed a few movies you already know
-                  </label>
-                  <input
-                    id="starter-seed-movies"
-                    type="text"
-                    value={seedMovieInput}
-                    onChange={(event) => setSeedMovieInput(event.target.value)}
-                    placeholder="Paste TMDB IDs or AtlasWatch movie links, separated by commas"
-                    className="field-input"
-                  />
-                  <p className="mt-2 text-sm text-slate-400">
-                    Optional. AtlasWatch will read up to five TMDB IDs from this field.
-                  </p>
-                  {seedTmdbIds.length > 0 && (
-                    <p className="mt-2 text-sm text-cyan-100">
-                      Using seed movies: {seedTmdbIds.join(", ")}
-                    </p>
-                  )}
-                </div>
-              </div>
-            )}
-
-            <div className="mt-8 flex flex-wrap gap-3">
-              <button type="submit" disabled={loading} className="btn-primary">
-                {loading ? "Refreshing shortlist..." : "Try another mix"}
-              </button>
-              <button
-                type="button"
-                onClick={resetFilters}
-                disabled={loading}
-                className="btn-secondary"
-              >
-                Reset filters
-              </button>
-            </div>
-          </form>
-        </div>
-      </section>
-
+    <div className="app-page !pt-10">
       {feedback && (
         <FeedbackBanner
           tone={feedback.tone}
@@ -845,246 +583,324 @@ export default function PickForMePage() {
         />
       )}
 
-      {loading ? (
-        <section className="space-y-4">
-          <StatusPanel
-            title={loadingTitle}
-            description={loadingDescription}
-            tone="default"
-          />
-          <div className="skeleton-block h-72 rounded-[1.5rem]" />
-          <div className="grid gap-4 lg:grid-cols-2">
-            <div className="skeleton-block h-52 rounded-[1.5rem]" />
-            <div className="skeleton-block h-52 rounded-[1.5rem]" />
-          </div>
-        </section>
-      ) : results.length === 0 ? (
-        <StatusPanel
-          title="No films fit all of your answers"
-          description={`AtlasWatch found nothing for ${selectionSummary}, and we'd rather say so than show films that don't match. Try another decade or length, or another vibe.`}
-          actionLabel="Reset filters"
-          onAction={resetFilters}
-          secondaryLabel={isAuthenticated ? "Browse movies" : "Sign in"}
-          onSecondaryAction={() => router.push(isAuthenticated ? "/homepage" : "/login")}
-        />
-      ) : (
-        <section className="space-y-6">
-          <div className="app-surface app-card p-5 sm:p-6">
-            <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-              <div>
-                <p className="text-xs uppercase tracking-[0.26em] text-amber-300/85">Shortlist ready</p>
-                <h2 className="app-section-title mt-2">
-                  {results.length} pick{results.length === 1 ? "" : "s"} for {selectionSummary}
-                </h2>
-                <p className="app-copy-muted mt-2 text-sm">
-                  {results.length < limit
-                    ? resultSummary
-                    : isAuthenticated
-                    ? "These results are ranked using the wider catalog plus your ratings, reviews, and watchlist signals."
-                    : activeStarterGenres.length > 0 || activeStarterKeywords.length > 0 || seedTmdbIds.length > 0
-                      ? "These results come from the wider catalog, guided by your starter genres, themes, and seed-movie hints."
-                      : "These results come from the wider catalog. Sign in to blend your own watch history and saved taste into the ranking."}
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <span
-                  className={`app-pill ${
-                    isAuthenticated
-                      ? "border-emerald-400/18 bg-emerald-400/10 text-emerald-100"
-                      : "border-cyan-400/18 bg-cyan-400/10 text-cyan-100"
-                  }`}
-                >
-                  {isAuthenticated ? "Personalized" : "Preview"}
-                </span>
-                <span className="app-pill bg-black/20">{activeRuntime.label}</span>
-                {activeMoods.slice(0, 2).map((option) => (
-                  <span key={option.value} className="app-pill bg-black/20">
-                    {option.label}
-                  </span>
-                ))}
-                {!isAuthenticated && activeStarterGenres.slice(0, 1).map((genre) => (
-                  <span key={genre} className="app-pill border-cyan-400/15 bg-cyan-400/8 text-cyan-100">
-                    {formatStarterLabel(genre)}
-                  </span>
-                ))}
-                {!isAuthenticated && activeStarterKeywords.slice(0, 1).map((keyword) => (
-                  <span key={keyword} className="app-pill border-cyan-400/15 bg-cyan-400/8 text-cyan-100">
-                    {formatStarterLabel(keyword)}
-                  </span>
-                ))}
-              </div>
-            </div>
-          </div>
+      <div className="enter mx-auto mb-12 max-w-3xl text-center sm:mb-16">
+        <h1 className="app-display">What are you in the mood for?</h1>
+        <p className="mx-auto mt-5 max-w-xl text-lg leading-7 text-muted">
+          {isAuthenticated
+            ? "Answer what you like. Your ratings, reviews and watchlist help put the list in order."
+            : "Answer what you like and the list changes with you. No account needed."}
+        </p>
+      </div>
 
-          {topPick && (
-            <article className="app-surface app-card overflow-hidden">
-              <div className="grid gap-6 p-5 sm:p-6 lg:grid-cols-[220px,1fr] lg:items-start">
+      <div className="grid items-start gap-12 lg:grid-cols-[minmax(0,25rem)_minmax(0,1fr)] xl:gap-16">
+        <form onSubmit={handleSubmit} className="app-card on-soft enter space-y-9 p-5 sm:p-7" style={{ "--delay": "90ms" } as React.CSSProperties}>
+          <fieldset>
+            <legend className="app-heading">Mood</legend>
+            <p className="mt-2 text-sm leading-5 text-muted">
+              Up to {MAX_SELECTED_MOODS}. Moods are matched by each film&apos;s genres, keywords and plot summary, so some films will be missed or feel off.
+            </p>
+            <div className="mt-4 flex flex-wrap gap-2">
+              {MOOD_OPTIONS.map((option) => (
                 <button
+                  key={option.value}
                   type="button"
-                  onClick={() => router.push(`/movie/${topPick.tmdbId}`)}
-                  className="mx-auto w-[210px] max-w-full lg:mx-0"
+                  title={option.description}
+                  aria-pressed={selectedMoods.includes(option.value)}
+                  onClick={() => toggleMood(option.value)}
+                  className="app-chip"
                 >
-                  <RemoteImage
-                    src={posterUrl(topPick.posterPath, "w342")}
-                    fallbackSrc={POSTER_PLACEHOLDER}
-                    alt={topPick.movieTitle}
-                    className="aspect-[2/3] w-full rounded-[1.2rem] object-cover"
-                    loading="lazy"
-                  />
+                  {option.label}
                 </button>
+              ))}
+            </div>
+          </fieldset>
 
-                <div className="space-y-5">
-                  <div className="flex flex-col gap-3 xl:flex-row xl:items-start xl:justify-between">
-                    <div>
-                      <p className="text-xs uppercase tracking-[0.26em] text-amber-300/85">Top pick</p>
-                      <h2 className="app-section-title mt-2">{topPick.movieTitle}</h2>
-                      <p className="app-copy-muted mt-2 text-sm">
-                        {topPick.onWatchlist
-                          ? "Already saved in your watchlist."
-                          : isAuthenticated
-                            ? "Picked from the wider catalog using your current filters and taste signals."
-                            : "Picked from the wider catalog while AtlasWatch learns your taste."}
-                      </p>
-                    </div>
-                    {topPick.onWatchlist && (
-                      <span className="app-pill border-amber-400/18 bg-amber-400/10 text-amber-100">
-                        On your watchlist
-                      </span>
-                    )}
-                  </div>
+          <fieldset>
+            <legend className="app-heading">Length</legend>
+            <div className="mt-4 flex flex-wrap gap-2">
+              {RUNTIME_OPTIONS.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  title={option.description}
+                  aria-pressed={runtimePreference === option.value}
+                  onClick={() => setRuntimePreference(option.value)}
+                  className="app-chip"
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+          </fieldset>
 
-                  <p className="text-sm leading-7 text-slate-200 sm:text-base">
-                    {topPick.movieOverview || "No overview is available for this movie yet."}
-                  </p>
+          <fieldset>
+            <legend className="app-heading">Era</legend>
+            <p className="mt-2 text-sm leading-5 text-muted">Only films from the eras you choose are shown.</p>
+            <div className="mt-4 flex flex-wrap gap-2">
+              {RELEASE_ERA_OPTIONS.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  onClick={() => toggleReleaseEra(option.value)}
+                  aria-pressed={selectedReleaseEras.includes(option.value)}
+                  className="app-chip"
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+          </fieldset>
 
-                  <div className="flex flex-wrap gap-2">
-                    {topPick.rating && topPick.rating > 0 && (
-                      <span className="app-pill border-amber-400/18 bg-black/20 text-amber-100">
-                        {topPick.rating.toFixed(1)} / 10
-                      </span>
-                    )}
-                    <span className="app-pill bg-black/20">{formatRuntime(topPick.runtime)}</span>
-                    {topPick.releaseDate && (
-                      <span className="app-pill bg-black/20">
-                        {topPick.releaseDate.split("-")[0]}
-                      </span>
-                    )}
-                    {topPick.genres.map((genre) => (
-                      <span
+          <fieldset>
+            <legend className="app-heading">How many films</legend>
+            <div className="mt-4 flex flex-wrap gap-2">
+              {[3, 5, 7, 10].map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  aria-pressed={limit === option}
+                  onClick={() => setLimit(option)}
+                  className="app-chip min-w-12"
+                >
+                  {option}
+                </button>
+              ))}
+            </div>
+          </fieldset>
+
+          {!isAuthenticated && (
+            <details className="group/hints border-t border-line pt-6">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-lg [&::-webkit-details-marker]:hidden">
+                <span className="app-heading">
+                  More hints{hintCount > 0 && <span className="text-muted"> ({hintCount})</span>}
+                </span>
+                <svg
+                  className="h-5 w-5 transition-transform duration-300 group-open/hints:rotate-180"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                  strokeWidth={2}
+                  aria-hidden="true"
+                >
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 9l6 6 6-6" />
+                </svg>
+              </summary>
+
+              <div className="mt-7 space-y-8">
+                <fieldset>
+                  <legend className="font-medium">Genres</legend>
+                  <p className="mt-1 text-sm text-muted">{starterGenres.length} of 5 chosen</p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {STARTER_GENRE_OPTIONS.map((genre) => (
+                      <button
                         key={genre}
-                        className="rounded-full border border-cyan-400/15 bg-cyan-400/8 px-3 py-1.5 text-xs font-medium text-cyan-100"
+                        type="button"
+                        aria-pressed={starterGenres.includes(genre)}
+                        onClick={() => toggleStarterGenre(genre)}
+                        className="app-chip"
                       >
-                        {genre}
-                      </span>
+                        {formatStarterLabel(genre)}
+                      </button>
                     ))}
                   </div>
+                </fieldset>
 
-                  <div className="rounded-[1.2rem] border border-slate-700/35 bg-white/4 p-4">
-                    <p className="text-sm font-semibold text-white">Why this made the shortlist</p>
-                    <div className="mt-3 space-y-2">
-                      {topPick.reasons.map((reason) => (
-                        <div key={reason} className="flex gap-3 text-sm text-slate-300">
-                          <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-amber-400" />
-                          <span>{reason}</span>
-                        </div>
-                      ))}
-                    </div>
+                <fieldset>
+                  <legend className="font-medium">Themes</legend>
+                  <p className="mt-1 text-sm text-muted">{starterKeywords.length} of 10 chosen</p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {STARTER_KEYWORD_OPTIONS.map((keyword) => (
+                      <button
+                        key={keyword}
+                        type="button"
+                        aria-pressed={starterKeywords.includes(keyword)}
+                        onClick={() => toggleStarterKeyword(keyword)}
+                        className="app-chip"
+                      >
+                        {formatStarterLabel(keyword)}
+                      </button>
+                    ))}
                   </div>
+                </fieldset>
 
-                  <div className="flex flex-wrap gap-3">
-                    <button
-                      type="button"
-                      onClick={() => router.push(`/movie/${topPick.tmdbId}`)}
-                      className="btn-primary"
-                    >
-                      Open movie
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => router.push(topPick.onWatchlist && isAuthenticated ? "/watchlist" : "/homepage")}
-                      className="btn-secondary"
-                    >
-                      {topPick.onWatchlist && isAuthenticated ? "Open watchlist" : "Browse more movies"}
-                    </button>
-                  </div>
+                <div>
+                  <label className="font-medium" htmlFor="starter-seed-movies">
+                    Films you already like
+                  </label>
+                  <p className="mt-1 text-sm leading-5 text-muted">
+                    Paste up to five AtlasWatch film links or TMDB numbers, separated by commas.
+                  </p>
+                  <input
+                    id="starter-seed-movies"
+                    type="text"
+                    value={seedMovieInput}
+                    onChange={(event) => setSeedMovieInput(event.target.value)}
+                    placeholder="Links or numbers"
+                    className="field-input mt-3"
+                  />
+                  {seedTmdbIds.length > 0 && (
+                    <p className="mt-2 text-sm text-muted">Using: {seedTmdbIds.join(", ")}</p>
+                  )}
                 </div>
               </div>
-            </article>
+            </details>
           )}
 
-          {remainingPicks.length > 0 && (
-            <div className="grid gap-4 xl:grid-cols-2">
-              {remainingPicks.map((pick) => (
-                <article key={pick.tmdbId} className="app-surface app-card p-4 sm:p-5">
-                  <div className="flex gap-4">
-                    <button
-                      type="button"
-                      onClick={() => router.push(`/movie/${pick.tmdbId}`)}
-                      className="shrink-0"
-                    >
+          <div className="flex flex-wrap gap-3">
+            <button type="submit" disabled={loading} className="btn-primary flex-1">
+              {loading ? "Finding films..." : "Show me others"}
+            </button>
+            <button type="button" onClick={resetFilters} disabled={loading} className="btn-secondary">
+              Reset
+            </button>
+          </div>
+        </form>
+
+        <div className="min-w-0">
+          <p className="sr-only" role="status">{resultSummary}</p>
+
+          {loading ? (
+            <section aria-busy="true">
+              <h2 className="app-section-title">Finding your films</h2>
+              <p className="mt-3 max-w-xl leading-6 text-muted">
+                {nothingChosen ? "An open mix, until you choose a mood." : `For ${selectionSummary}.`}
+              </p>
+              <div className="mt-8 grid gap-6 sm:grid-cols-[14rem_1fr] sm:gap-8">
+                <div className="skeleton-block aspect-[2/3] !rounded-3xl" />
+                <div className="space-y-4 pt-2">
+                  <div className="skeleton-block h-10 w-3/4" />
+                  <div className="skeleton-block h-4 w-40" />
+                  <div className="skeleton-block h-4 w-full" />
+                  <div className="skeleton-block h-4 w-5/6" />
+                </div>
+              </div>
+              <div className="mt-10 grid gap-x-8 gap-y-6 xl:grid-cols-2">
+                <div className="skeleton-block h-40" />
+                <div className="skeleton-block h-40" />
+              </div>
+            </section>
+          ) : results.length === 0 ? (
+            <StatusPanel
+              title="No films fit all of your answers"
+              description={`AtlasWatch found nothing for ${selectionSummary}, and we'd rather say so than show films that don't match. Try another decade or length, or another vibe.`}
+              actionLabel="Reset filters"
+              onAction={resetFilters}
+              secondaryLabel={isAuthenticated ? "Browse movies" : "Sign in"}
+              onSecondaryAction={() => router.push(isAuthenticated ? "/homepage" : "/login")}
+            />
+          ) : (
+            <section>
+              <div className="enter">
+                <h2 className="app-section-title">
+                  {results.length === 1 ? "One film for you" : `${results.length} films for you`}
+                </h2>
+                <p className="mt-3 max-w-2xl leading-6 text-muted">
+                  {results.length < limit ? (
+                    resultSummary
+                  ) : (
+                    <>
+                      {nothingChosen ? "You haven't chosen anything yet, so this is an open mix." : `For ${selectionSummary}.`}
+                      {!isAuthenticated && (
+                        <>
+                          {" "}
+                          <Link href="/login" className="text-ink underline underline-offset-2">
+                            Log in
+                          </Link>{" "}
+                          to include your own ratings and watchlist.
+                        </>
+                      )}
+                    </>
+                  )}
+                </p>
+              </div>
+
+              {topPick && (
+                <article
+                  key={topPick.tmdbId}
+                  className="enter mt-9 grid gap-6 sm:grid-cols-[14rem_1fr] sm:gap-8 xl:grid-cols-[18rem_1fr]"
+                  style={{ "--delay": "80ms" } as React.CSSProperties}
+                >
+                  <Link
+                    href={`/movie/${topPick.tmdbId}`}
+                    prefetch={false}
+                    tabIndex={-1}
+                    aria-hidden="true"
+                    className="group block w-52 sm:w-auto"
+                  >
+                    <div className="media aspect-[2/3] rounded-3xl">
                       <RemoteImage
-                        src={posterUrl(pick.posterPath, "w185")}
+                        src={posterUrl(topPick.posterPath, "w500")}
                         fallbackSrc={POSTER_PLACEHOLDER}
-                        alt={pick.movieTitle}
-                        className="aspect-[2/3] w-24 rounded-[1rem] object-cover"
-                        loading="lazy"
+                        alt=""
+                        className="zoom-img h-full w-full object-cover"
                       />
-                    </button>
+                    </div>
+                  </Link>
 
-                    <div className="min-w-0 flex-1">
-                      <div>
-                        <button
-                          type="button"
-                          onClick={() => router.push(`/movie/${pick.tmdbId}`)}
-                          className="text-left"
-                        >
-                          <h3 className="text-lg font-semibold text-white transition hover:text-amber-200">
-                            {pick.movieTitle}
-                          </h3>
+                  <div className="min-w-0">
+                    <h3 className="text-[2rem] font-semibold leading-[1.05] tracking-[-0.032em] xl:text-[2.6rem]">
+                      <Link href={`/movie/${topPick.tmdbId}`} prefetch={false}>
+                        {topPick.movieTitle}
+                      </Link>
+                    </h3>
+                    <p className="mt-3 text-muted">{pickFacts(topPick)}</p>
+                    <p className="mt-4 line-clamp-5 leading-[1.55]">
+                      {topPick.movieOverview || "No overview is available for this movie yet."}
+                    </p>
+                    <Reasons reasons={topPick.reasons} />
+                    <div className="mt-7 flex flex-wrap gap-3">
+                      <button
+                        type="button"
+                        onClick={() => router.push(`/movie/${topPick.tmdbId}`)}
+                        className="btn-primary"
+                      >
+                        Open film
+                      </button>
+                      {topPick.onWatchlist && isAuthenticated && (
+                        <button type="button" onClick={() => router.push("/watchlist")} className="btn-secondary">
+                          On your watchlist
                         </button>
-                        <div className="mt-2 flex flex-wrap gap-2">
-                          {pick.onWatchlist && (
-                            <span className="app-pill border-amber-400/18 bg-amber-400/10 text-amber-100">
-                              On your watchlist
-                            </span>
-                          )}
-                          {pick.releaseDate && (
-                            <span className="app-pill bg-black/20">
-                              {pick.releaseDate.split("-")[0]}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      <div className="mt-3 flex flex-wrap gap-2">
-                        <span className="app-pill bg-black/20">{formatRuntime(pick.runtime)}</span>
-                        {pick.genres.slice(0, 3).map((genre) => (
-                          <span
-                            key={genre}
-                            className="rounded-full border border-cyan-400/15 bg-cyan-400/8 px-3 py-1.5 text-xs font-medium text-cyan-100"
-                          >
-                            {genre}
-                          </span>
-                        ))}
-                      </div>
-
-                      <div className="mt-4 space-y-2">
-                        <p className="text-sm font-semibold text-white">Why it works</p>
-                        {pick.reasons.map((reason) => (
-                          <div key={reason} className="flex gap-3 text-sm text-slate-300">
-                            <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-amber-400" />
-                            <span>{reason}</span>
-                          </div>
-                        ))}
-                      </div>
+                      )}
                     </div>
                   </div>
                 </article>
-              ))}
-            </div>
+              )}
+
+              {remainingPicks.length > 0 && (
+                <div className="mt-14 grid gap-x-10 gap-y-10 xl:grid-cols-2">
+                  {remainingPicks.map((pick, index) => (
+                    <Reveal key={pick.tmdbId} delay={(index % 2) * 70}>
+                      <article>
+                        <Link
+                          href={`/movie/${pick.tmdbId}`}
+                          prefetch={false}
+                          className="group grid grid-cols-[7rem_1fr] gap-5 rounded-2xl sm:grid-cols-[8.5rem_1fr]"
+                        >
+                          <div className="media aspect-[2/3] self-start rounded-2xl">
+                            <RemoteImage
+                              src={posterUrl(pick.posterPath, "w342")}
+                              fallbackSrc={POSTER_PLACEHOLDER}
+                              alt=""
+                              className="zoom-img h-full w-full object-cover"
+                              loading="lazy"
+                            />
+                          </div>
+                          <div className="min-w-0">
+                            <h3 className="app-heading">{pick.movieTitle}</h3>
+                            <p className="mt-2 text-sm leading-5 text-muted">{pickFacts(pick)}</p>
+                            {pick.onWatchlist && <span className="app-pill mt-3">On your watchlist</span>}
+                            <Reasons reasons={pick.reasons} />
+                          </div>
+                        </Link>
+                      </article>
+                    </Reveal>
+                  ))}
+                </div>
+              )}
+            </section>
           )}
-        </section>
-      )}
+        </div>
+      </div>
     </div>
   );
 }

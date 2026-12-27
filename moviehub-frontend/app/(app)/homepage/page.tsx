@@ -1,13 +1,22 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import MovieCard from "@/components/MovieCard";
 import RemoteImage from "@/components/RemoteImage";
+import Reveal from "@/components/Reveal";
+import SearchIcon from "@/components/SearchIcon";
 import StatusPanel from "@/components/StatusPanel";
 import { HomePageSkeleton } from "@/components/Skeletons";
 import { ApiError, getTrending } from "@/lib/api";
-import { BACKDROP_PLACEHOLDER, backdropUrl, type TmdbMovie } from "@/lib/types";
+import {
+  BACKDROP_PLACEHOLDER,
+  POSTER_PLACEHOLDER,
+  backdropUrl,
+  posterUrl,
+  type TmdbMovie,
+} from "@/lib/types";
 
 function getHomepageErrorCopy(error: unknown) {
   if (error instanceof ApiError && error.kind === "network") {
@@ -33,12 +42,21 @@ function getHomepageErrorCopy(error: unknown) {
   };
 }
 
+/** Long titles get smaller type, so every film fits the same space. */
+function heroTitleSize(title: string) {
+  if (title.length > 34) return "text-3xl sm:text-4xl lg:text-5xl";
+  if (title.length > 18) return "text-4xl sm:text-5xl lg:text-6xl";
+  return "text-[clamp(2.6rem,6.2vw,5rem)]";
+}
+
 export default function HomePage() {
   const [trending, setTrending] = useState<TmdbMovie[]>([]);
   const [fromSavedFilms, setFromSavedFilms] = useState(false);
   const [heroIdx, setHeroIdx] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
+  const [heroPaused, setHeroPaused] = useState(false);
+  const [query, setQuery] = useState("");
   const router = useRouter();
 
   const loadTrending = async () => {
@@ -65,16 +83,24 @@ export default function HomePage() {
   const heroMovies = trending.slice(0, 5);
 
   useEffect(() => {
-    if (heroMovies.length === 0) return;
+    if (heroMovies.length === 0 || heroPaused) return;
+    // Text that keeps changing is hard to read for people who ask for less motion.
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 
     const id = window.setInterval(() => {
       setHeroIdx((current) => (current + 1) % heroMovies.length);
-    }, 8000);
+    }, 4500);
 
     return () => window.clearInterval(id);
-  }, [heroMovies.length]);
+  }, [heroMovies.length, heroPaused]);
 
   const hero = heroMovies[heroIdx];
+
+  const handleSearch = (event: React.FormEvent) => {
+    event.preventDefault();
+    const trimmed = query.trim();
+    if (trimmed) router.push(`/search?q=${encodeURIComponent(trimmed)}`);
+  };
 
   if (loading) {
     return <HomePageSkeleton />;
@@ -113,123 +139,163 @@ export default function HomePage() {
   }
 
   return (
-    <div className="space-y-10 pb-6">
+    <>
       {hero && (
-        <section className="app-page pb-0">
-          <div className="app-surface app-card relative overflow-hidden">
-            <div className="grid min-h-[430px] gap-8 lg:min-h-[540px] lg:grid-cols-[1.05fr,0.95fr] lg:items-stretch">
-              <div className="relative z-10 flex flex-col justify-end px-5 py-6 sm:px-8 sm:py-8 lg:px-10 lg:py-10">
-                <div className="app-pill mb-4 w-fit border-amber-400/20 bg-amber-400/10 text-amber-100">
-                  {fromSavedFilms ? "Popular film" : "Trending today"}
-                </div>
-                <h1 className="app-title max-w-3xl">{hero.title}</h1>
-
-                <div className="mt-5 flex flex-wrap items-center gap-3 text-sm text-slate-300">
-                  {hero.vote_average > 0 && (
-                    <span className="app-pill border-amber-300/18 bg-black/25 text-amber-100">
-                      <svg className="h-4 w-4 text-amber-400" fill="currentColor" viewBox="0 0 20 20">
-                        <path d="M9.049 2.927c.3-.921 1.603-.921 1.902 0l1.07 3.292a1 1 0 00.95.69h3.462c.969 0 1.371 1.24.588 1.81l-2.8 2.034a1 1 0 00-.364 1.118l1.07 3.292c.3.921-.755 1.688-1.54 1.118l-2.8-2.034a1 1 0 00-1.175 0l-2.8 2.034c-.784.57-1.838-.197-1.539-1.118l1.07-3.292a1 1 0 00-.364-1.118L2.98 8.72c-.783-.57-.38-1.81.588-1.81h3.461a1 1 0 00.951-.69l1.07-3.292z" />
-                      </svg>
-                      {hero.vote_average.toFixed(1)} rating
-                    </span>
-                  )}
-                  {hero.release_date && (
-                    <span className="app-pill bg-black/25">{hero.release_date.split("-")[0]}</span>
-                  )}
-                  <span className="app-pill bg-black/25">{trending.length} picks loaded</span>
-                </div>
-
-                <p className="app-copy-soft mt-6 max-w-2xl text-sm leading-7 sm:text-base">
-                  {hero.overview || "Explore one of today's trending releases and jump straight into the details, reviews, and your watchlist."}
-                </p>
-
-                <div className="mt-7 flex flex-wrap gap-3">
-                  <button
-                    type="button"
-                    onClick={() => router.push(`/movie/${hero.id}`)}
-                    className="btn-primary"
-                  >
-                    View details
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => router.push(`/search?q=${encodeURIComponent(hero.title)}`)}
-                    className="btn-secondary"
-                  >
-                    Find similar titles
-                  </button>
-                </div>
-
-                <div className="mt-8 flex flex-wrap gap-2">
-                  {heroMovies.map((movie, index) => (
-                    <button
-                      key={movie.id}
-                      type="button"
-                      onClick={() => setHeroIdx(index)}
-                      className={`rounded-full px-3 py-1.5 text-xs font-semibold transition ${
-                        index === heroIdx
-                          ? "bg-amber-400/16 text-amber-100"
-                          : "bg-white/6 text-slate-400 hover:bg-white/10 hover:text-white"
-                      }`}
-                    >
-                      {movie.title}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="relative min-h-[320px] self-stretch overflow-hidden rounded-[1.6rem] border border-white/8 bg-slate-950/50 lg:min-h-[500px]">
-                <RemoteImage
-                  src={backdropUrl(hero.backdrop_path)}
-                  fallbackSrc={BACKDROP_PLACEHOLDER}
-                  alt={`${hero.title} backdrop`}
-                  className="absolute inset-0 h-full w-full object-cover"
-                />
-                <div className="absolute inset-0 bg-gradient-to-t from-slate-950 via-slate-950/18 to-transparent lg:bg-gradient-to-l lg:from-transparent lg:via-black/5 lg:to-slate-950/65" />
-                <div className="absolute bottom-0 left-0 right-0 flex items-center justify-between gap-3 p-5 sm:p-7">
-                  <div className="rounded-[1.2rem] border border-white/10 bg-black/45 px-4 py-3 backdrop-blur-md">
-                    <p className="text-[0.68rem] uppercase tracking-[0.22em] text-slate-400">Featured pick</p>
-                    <p className="mt-1 text-base font-semibold text-white">{hero.title}</p>
-                  </div>
-                  <div className="hidden rounded-[1.2rem] border border-white/10 bg-black/45 px-4 py-3 text-right backdrop-blur-md sm:block">
-                    <p className="text-[0.68rem] uppercase tracking-[0.22em] text-slate-400">AtlasWatch</p>
-                    <p className="mt-1 text-sm text-slate-200">Search, review, and track your next watch.</p>
-                  </div>
-                </div>
-              </div>
+        <section
+          aria-label={fromSavedFilms ? "Popular films" : "Trending films"}
+          className="enter -mt-20 flex min-h-[92svh] flex-col items-center justify-center bg-gradient-to-b from-white to-soft px-5 pb-16 pt-28 text-center"
+        >
+          <div
+            className="w-full"
+            onMouseEnter={() => setHeroPaused(true)}
+            onMouseLeave={() => setHeroPaused(false)}
+            onFocus={() => setHeroPaused(true)}
+            onBlur={() => setHeroPaused(false)}
+          >
+            <h1 className="app-display">Tonight, how about</h1>
+            <div className="mx-auto mt-1 flex h-48 max-w-6xl items-start justify-center sm:h-24 lg:h-28">
+              <Link
+                key={hero.id}
+                href={`/movie/${hero.id}`}
+                prefetch={false}
+                className="phrase group inline-flex max-w-full flex-col items-center gap-x-5 gap-y-3 rounded-2xl sm:h-full sm:flex-row"
+              >
+                <span
+                  className={`line-clamp-2 min-w-0 pb-[0.14em] font-bold leading-[1.02] tracking-[-0.035em] ${heroTitleSize(hero.title)}`}
+                >
+                  {hero.title}
+                </span>
+                <span className="media block h-14 w-24 shrink-0 -rotate-3 rounded-xl transition-transform duration-500 group-hover:rotate-0 sm:h-20 sm:w-32 sm:rounded-2xl">
+                  <RemoteImage
+                    src={backdropUrl(hero.backdrop_path, "w780")}
+                    fallbackSrc={BACKDROP_PLACEHOLDER}
+                    alt=""
+                    className="h-full w-full object-cover"
+                  />
+                </span>
+              </Link>
             </div>
           </div>
+
+          <form
+            onSubmit={handleSearch}
+            role="search"
+            className="mt-6 flex w-full max-w-2xl items-center gap-2 rounded-full bg-chip p-2 ring-1 ring-line"
+          >
+            <label className="search-pill h-14 min-w-0 flex-1 px-5 sm:h-16">
+              <SearchIcon className="h-6 w-6 shrink-0 text-muted" />
+              <input
+                type="text"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Search for a film"
+                aria-label="Search for a film"
+                className="text-lg"
+              />
+            </label>
+            <button
+              type="submit"
+              aria-label="Search"
+              className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-white ring-1 ring-line transition-colors duration-200 hover:bg-ink hover:text-white sm:h-16 sm:w-16"
+            >
+              <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M5 12h14m-6-6l6 6-6 6" />
+              </svg>
+            </button>
+          </form>
+
+          <Link href="/pick-for-me" className="btn-primary mt-10 !min-h-14 !px-7 !text-base">
+            Pick a film for me
+          </Link>
         </section>
       )}
 
-      <section className="app-page">
-        <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-          <div>
-            <h2 className="app-section-title">{fromSavedFilms ? "Popular films" : "Trending today"}</h2>
-            <p className="app-copy-muted mt-2 max-w-2xl text-sm">
-              {fromSavedFilms
-                ? "Today's trending list isn't available right now, so these are popular films we already know."
-                : "Fresh titles from TMDB, ready to open, review, and add to your watchlist."}
-            </p>
-          </div>
-          <button type="button" onClick={() => void loadTrending()} className="btn-secondary w-fit">
-            Refresh feed
-          </button>
-        </div>
-
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-          {trending.map((movie) => (
-            <MovieCard
-              key={movie.id}
-              tmdbId={movie.id}
-              title={movie.title}
-              posterPath={movie.poster_path}
-              rating={movie.vote_average}
-              releaseDate={movie.release_date}
-            />
+      <section className="app-page !pb-10 !pt-20">
+        <Reveal className="mb-9">
+          <h2 className="app-section-title">In the spotlight</h2>
+        </Reveal>
+        <div className="no-scrollbar -mx-5 flex snap-x scroll-px-5 gap-5 overflow-x-auto px-5 pb-2 sm:-mx-9 sm:scroll-px-9 sm:gap-6 sm:px-9">
+          {heroMovies.map((movie, index) => (
+            <Reveal key={movie.id} delay={index * 70} className="w-[82vw] shrink-0 snap-start sm:w-[25rem]">
+              <Link href={`/movie/${movie.id}`} prefetch={false} className="group block rounded-3xl">
+                <div className="media aspect-[4/3] rounded-3xl">
+                  <RemoteImage
+                    src={backdropUrl(movie.backdrop_path, "w780")}
+                    fallbackSrc={BACKDROP_PLACEHOLDER}
+                    alt=""
+                    className="zoom-img h-full w-full object-cover"
+                    loading="lazy"
+                  />
+                </div>
+                <h3 className="mt-5 text-[1.6rem] font-medium leading-[1.12] tracking-[-0.032em]">{movie.title}</h3>
+                <p className="mt-2 line-clamp-3 leading-[1.4] text-muted">
+                  {movie.overview || "Open the film for its details and reviews."}
+                </p>
+              </Link>
+            </Reveal>
           ))}
         </div>
       </section>
-    </div>
+
+      <section className="app-page !py-10">
+        <Reveal className="app-card on-soft grid items-center gap-10 overflow-hidden px-6 pt-12 sm:px-12 md:grid-cols-2 md:pt-0">
+          <div className="md:py-20">
+            <h2 className="app-section-title">Can&apos;t agree on a film?</h2>
+            <p className="mt-4 max-w-md text-lg leading-7 text-muted">
+              Choose a mood, how long you have and an era. AtlasWatch gives you a short list and says why each film is on it.
+            </p>
+            <Link href="/pick-for-me" className="btn-primary mt-8">
+              Get a short list
+            </Link>
+          </div>
+          <div aria-hidden="true" className="flex h-64 items-start justify-center gap-4 md:h-[26rem] md:pt-14">
+            {trending.slice(5, 8).map((movie, index) => (
+              <div
+                key={movie.id}
+                className={`media aspect-[2/3] w-1/3 max-w-52 shrink-0 rounded-2xl shadow-[var(--shadow-float)] ${index === 1 ? "mt-0" : "mt-12"}`}
+              >
+                <RemoteImage
+                  src={posterUrl(movie.poster_path, "w342")}
+                  fallbackSrc={POSTER_PLACEHOLDER}
+                  alt=""
+                  className="h-full w-full object-cover"
+                  loading="lazy"
+                />
+              </div>
+            ))}
+          </div>
+        </Reveal>
+      </section>
+
+      <section className="app-page !pt-12">
+        <Reveal className="mb-9 flex flex-col gap-5 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <h2 className="app-section-title">{fromSavedFilms ? "Popular films" : "Trending today"}</h2>
+            {fromSavedFilms && (
+              <p className="mt-3 max-w-2xl text-muted">
+                Today&apos;s trending list isn&apos;t available right now, so these are popular films we already know.
+              </p>
+            )}
+          </div>
+          <button type="button" onClick={() => void loadTrending()} className="btn-secondary w-fit">
+            Refresh
+          </button>
+        </Reveal>
+
+        <div className="poster-grid">
+          {trending.map((movie, index) => (
+            <Reveal key={movie.id} delay={(index % 6) * 45}>
+              <MovieCard
+                tmdbId={movie.id}
+                title={movie.title}
+                posterPath={movie.poster_path}
+                rating={movie.vote_average}
+                releaseDate={movie.release_date}
+              />
+            </Reveal>
+          ))}
+        </div>
+      </section>
+    </>
   );
 }

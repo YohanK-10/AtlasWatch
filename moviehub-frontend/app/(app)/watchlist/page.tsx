@@ -1,10 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/AuthProvider";
 import FeedbackBanner from "@/components/FeedbackBanner";
 import RemoteImage from "@/components/RemoteImage";
+import Reveal from "@/components/Reveal";
 import StatusPanel from "@/components/StatusPanel";
 import { WatchlistSkeleton } from "@/components/Skeletons";
 import {
@@ -31,11 +33,6 @@ const STATUS_OPTIONS: { label: string; value: WatchlistStatus }[] = [
   { label: "Plan to watch", value: "PLAN_TO_WATCH" },
   { label: "Watched", value: "WATCHED" },
 ];
-
-const STATUS_COLORS: Record<WatchlistStatus, string> = {
-  PLAN_TO_WATCH: "border-blue-400/18 bg-blue-500/10 text-blue-100",
-  WATCHED: "border-emerald-400/18 bg-emerald-500/10 text-emerald-100",
-};
 
 interface FeedbackState {
   tone: "success" | "error" | "info";
@@ -215,30 +212,7 @@ export default function WatchlistPage() {
   }
 
   return (
-    <div className="app-page space-y-8">
-      <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-        <div>
-          <p className="text-xs uppercase tracking-[0.26em] text-amber-300/85">Watchlist</p>
-          <h1 className="app-section-title mt-2">Your saved movies</h1>
-          <p className="app-copy-muted mt-2 text-sm">
-            Keep track of what you plan to watch and what you have already finished.
-          </p>
-        </div>
-
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-          <button
-            type="button"
-            onClick={() => router.push("/pick-for-me")}
-            className="btn-secondary w-fit"
-          >
-            Pick from my watchlist
-          </button>
-          <div className="rounded-[1.2rem] border border-slate-700/35 bg-white/5 px-4 py-3 text-sm text-slate-300">
-            {items.length} movie{items.length === 1 ? "" : "s"} saved
-          </div>
-        </div>
-      </div>
-
+    <div className="app-page !pt-10">
       {feedback && (
         <FeedbackBanner
           tone={feedback.tone}
@@ -248,7 +222,14 @@ export default function WatchlistPage() {
         />
       )}
 
-      <div className="flex flex-wrap gap-3">
+      <div className="enter flex flex-col gap-6 sm:flex-row sm:items-end sm:justify-between">
+        <h1 className="app-title">Your watchlist</h1>
+        <button type="button" onClick={() => router.push("/pick-for-me")} className="btn-primary w-fit">
+          Pick a film for me
+        </button>
+      </div>
+
+      <div role="group" aria-label="Show films by status" className="no-scrollbar -mx-5 mb-10 mt-8 flex gap-1 overflow-x-auto px-5 sm:mx-0 sm:px-0">
         {TABS.map((tab) => {
           const count =
             tab.value === "ALL"
@@ -259,15 +240,11 @@ export default function WatchlistPage() {
             <button
               key={tab.value}
               type="button"
+              aria-pressed={activeTab === tab.value}
               onClick={() => setActiveTab(tab.value)}
-              className={`rounded-full px-4 py-2.5 text-sm font-semibold transition ${
-                activeTab === tab.value
-                  ? "bg-amber-400/14 text-amber-100"
-                  : "border border-slate-700/35 bg-white/4 text-slate-300 hover:bg-white/8 hover:text-white"
-              }`}
+              className="app-tab shrink-0"
             >
-              {tab.label}
-              <span className="ml-1.5 text-slate-400">({count})</span>
+              {tab.label} <span className="ml-1 text-muted">{count}</span>
             </button>
           );
         })}
@@ -275,8 +252,8 @@ export default function WatchlistPage() {
 
       {items.length === 0 ? (
         <StatusPanel
-          title="Your watchlist is empty"
-          description="Start adding movies from the homepage or search results so you can track what to watch next."
+          title="Nothing saved yet"
+          description="Open any film and add it here, so you remember what to watch next."
           actionLabel="Discover movies"
           onAction={() => router.push("/homepage")}
           secondaryLabel="Search titles"
@@ -290,87 +267,53 @@ export default function WatchlistPage() {
           onAction={() => setActiveTab("ALL")}
         />
       ) : (
-        <div className="space-y-4">
-          {filtered.map((item) => {
+        <div className="poster-grid">
+          {filtered.map((item, index) => {
             const isPending = pendingItemId === item.id;
 
             return (
-              <article
-                key={item.id}
-                className="app-surface app-card grid gap-5 p-4 sm:grid-cols-[110px,1fr] sm:p-5"
-              >
-                <button
-                  type="button"
-                  onClick={() => router.push(`/movie/${item.tmdbId}`)}
-                  className="mx-auto w-[110px] sm:mx-0"
-                >
-                  <RemoteImage
-                    src={posterUrl(item.posterPath, "w185")}
-                    fallbackSrc={POSTER_PLACEHOLDER}
-                    alt={item.movieTitle}
-                    className="aspect-[2/3] w-full rounded-[1rem] object-cover"
-                    loading="lazy"
-                  />
-                </button>
-
-                <div className="min-w-0 space-y-4">
-                  <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-                    <div>
-                      <button
-                        type="button"
-                        onClick={() => router.push(`/movie/${item.tmdbId}`)}
-                        className="text-left"
-                      >
-                        <h2 className="text-lg font-semibold text-white transition hover:text-amber-200">
-                          {item.movieTitle}
-                        </h2>
-                      </button>
-                      <p className="mt-2 text-sm text-slate-400">
-                        Added on {formatDate(item.addedAt)}
-                      </p>
+              <Reveal key={item.id} delay={(index % 6) * 45}>
+                <article className={`transition-opacity duration-300 ${isPending ? "opacity-50" : ""}`}>
+                  <Link href={`/movie/${item.tmdbId}`} prefetch={false} className="group block rounded-2xl">
+                    <div className="media aspect-[2/3] rounded-2xl">
+                      <RemoteImage
+                        src={posterUrl(item.posterPath, "w342")}
+                        fallbackSrc={POSTER_PLACEHOLDER}
+                        alt=""
+                        className="zoom-img h-full w-full object-cover"
+                        loading="lazy"
+                      />
                     </div>
+                    <h2 className="mt-3 line-clamp-2 text-[0.9375rem] font-medium leading-5">{item.movieTitle}</h2>
+                  </Link>
+                  <p className="mt-1 text-sm text-muted">Added {formatDate(item.addedAt)}</p>
 
-                    <span className={`app-pill ${STATUS_COLORS[item.status]}`}>
-                      {STATUS_OPTIONS.find((statusOption) => statusOption.value === item.status)?.label}
-                    </span>
-                  </div>
-
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                    <select
-                      value={item.status}
-                      onChange={(event) =>
-                        void handleStatusChange(item.id, event.target.value as WatchlistStatus)
-                      }
-                      disabled={isPending}
-                      className="field-select max-w-xs"
-                    >
-                      {STATUS_OPTIONS.map((option) => (
-                        <option key={option.value} value={option.value} className="bg-slate-900">
-                          {option.label}
-                        </option>
-                      ))}
-                    </select>
-
-                    <div className="flex flex-wrap gap-3">
-                      <button
-                        type="button"
-                        onClick={() => router.push(`/movie/${item.tmdbId}`)}
-                        className="btn-secondary"
-                      >
-                        Open movie
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleRemove(item.id)}
-                        disabled={isPending}
-                        className="btn-danger"
-                      >
-                        Remove
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </article>
+                  <select
+                    value={item.status}
+                    aria-label={`Status of ${item.movieTitle}`}
+                    onChange={(event) =>
+                      void handleStatusChange(item.id, event.target.value as WatchlistStatus)
+                    }
+                    disabled={isPending}
+                    className="field-select mt-3"
+                  >
+                    {STATUS_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => void handleRemove(item.id)}
+                    disabled={isPending}
+                    aria-label={`Remove ${item.movieTitle} from your watchlist`}
+                    className="btn-danger mt-1 w-full !min-h-10 !py-2"
+                  >
+                    Remove
+                  </button>
+                </article>
+              </Reveal>
             );
           })}
         </div>
