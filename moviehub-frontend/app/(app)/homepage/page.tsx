@@ -12,6 +12,7 @@ import { HomePageSkeleton } from "@/components/Skeletons";
 import { ApiError, getTrending } from "@/lib/api";
 import {
   BACKDROP_PLACEHOLDER,
+  MAX_SEARCH_LENGTH,
   POSTER_PLACEHOLDER,
   backdropUrl,
   posterUrl,
@@ -187,6 +188,7 @@ export default function HomePage() {
               <input
                 type="text"
                 value={query}
+                maxLength={MAX_SEARCH_LENGTH}
                 onChange={(event) => setQuery(event.target.value)}
                 placeholder="Search for a film"
                 aria-label="Search for a film"

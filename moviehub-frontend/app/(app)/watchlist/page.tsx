@@ -129,6 +129,15 @@ export default function WatchlistPage() {
         message: `This movie is now marked as ${STATUS_OPTIONS.find((option) => option.value === status)?.label?.toLowerCase()}.`,
       });
     } catch (updateError) {
+      if (updateError instanceof ApiError && updateError.status === 404) {
+        setItems((current) => current.filter((item) => item.id !== id));
+        setFeedback({
+          tone: "info",
+          title: "No longer in your watchlist",
+          message: "This movie was already removed, perhaps in another tab.",
+        });
+        return;
+      }
       setFeedback({
         tone: "error",
         title: "Status update failed",
@@ -143,7 +152,12 @@ export default function WatchlistPage() {
     setPendingItemId(id);
 
     try {
-      await removeFromWatchlist(id);
+      try {
+        await removeFromWatchlist(id);
+      } catch (removeError) {
+        // Already gone, for example after a double-click: that is what was asked for.
+        if (!(removeError instanceof ApiError && removeError.status === 404)) throw removeError;
+      }
       setItems((current) => current.filter((item) => item.id !== id));
       setFeedback({
         tone: "success",

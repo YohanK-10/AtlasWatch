@@ -9,7 +9,7 @@ import SearchIcon from "@/components/SearchIcon";
 import StatusPanel from "@/components/StatusPanel";
 import { SearchSkeleton } from "@/components/Skeletons";
 import { ApiError, searchMovies } from "@/lib/api";
-import type { TmdbMovie } from "@/lib/types";
+import { MAX_SEARCH_LENGTH, type TmdbMovie } from "@/lib/types";
 
 export default function SearchPage() {
   return (
@@ -19,7 +19,14 @@ export default function SearchPage() {
   );
 }
 
-function getSearchErrorCopy(error: unknown) {
+function getSearchErrorCopy(error: unknown, query: string) {
+  if (error instanceof ApiError && error.status === 400 && query.length > MAX_SEARCH_LENGTH) {
+    return {
+      title: "That search is too long",
+      description: `Use ${MAX_SEARCH_LENGTH} characters or fewer. Part of the title is enough.`,
+    };
+  }
+
   if (error instanceof ApiError && error.kind === "network") {
     return {
       title: "Search can't reach the backend",
@@ -122,6 +129,7 @@ function SearchContent() {
             <input
               type="text"
               value={input}
+              maxLength={MAX_SEARCH_LENGTH}
               onChange={(event) => setInput(event.target.value)}
               placeholder="A title, or part of one"
               aria-label="Search for a film"
@@ -162,7 +170,7 @@ function SearchContent() {
 
       {error ? (
         <StatusPanel
-          {...getSearchErrorCopy(error)}
+          {...getSearchErrorCopy(error, query)}
           tone="error"
           actionLabel="Retry search"
           onAction={() => setRetryToken((current) => current + 1)}

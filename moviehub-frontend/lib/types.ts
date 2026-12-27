@@ -161,6 +161,9 @@ export interface SoloRecommendationResponse {
 }
 
 export const TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p";
+/** The API refuses longer searches. */
+export const MAX_SEARCH_LENGTH = 200;
+
 export const POSTER_PLACEHOLDER = "/posters/placeholder.svg";
 export const BACKDROP_PLACEHOLDER = "/posters/backdrop-placeholder.svg";
 

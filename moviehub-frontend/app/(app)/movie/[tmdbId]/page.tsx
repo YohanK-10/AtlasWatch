@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import { useAuth } from "@/components/AuthProvider";
 import FeedbackBanner from "@/components/FeedbackBanner";
@@ -123,6 +123,7 @@ export default function MovieDetailPage() {
 
   const [watchlistAdded, setWatchlistAdded] = useState(false);
   const [watchlistLoading, setWatchlistLoading] = useState(false);
+  const watchlistRequest = useRef(false);
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
 
   const syncComposer = useCallback((review: ReviewResponse | null) => {
@@ -257,7 +258,26 @@ export default function MovieDetailPage() {
       containsSpoilers: payload.containsSpoilers ?? false,
     };
 
-    const saved = myReview ? await updateReview(myReview.id, body) : await createReview(body);
+    let saved: ReviewResponse;
+    if (myReview) {
+      saved = await updateReview(myReview.id, body);
+    } else {
+      try {
+        saved = await createReview(body);
+      } catch (error) {
+        // A double-click or another tab saved a rating first, so change that one instead.
+        if (!(error instanceof ApiError && error.status === 409)) throw error;
+        const existing = await getMyReviewByMovie(id);
+        if (!existing) throw error;
+        // Saving only a rating must not wipe a review written there.
+        const keepText = !body.reviewText && existing.reviewText;
+        saved = await updateReview(existing.id, {
+          ...body,
+          reviewText: keepText || body.reviewText,
+          containsSpoilers: keepText ? existing.containsSpoilers : body.containsSpoilers,
+        });
+      }
+    }
     await loadReviewData(saved);
     setFeedback(success);
     return saved;
@@ -342,6 +362,9 @@ export default function MovieDetailPage() {
   };
 
   const handleAddToWatchlist = async (status: WatchlistStatus) => {
+    // The button is disabled only after the next draw, so a fast second click could still get here.
+    if (watchlistRequest.current) return;
+    watchlistRequest.current = true;
     setWatchlistLoading(true);
 
     try {
@@ -371,6 +394,7 @@ export default function MovieDetailPage() {
         setFeedback({ tone: "error", title: "Couldn't update watchlist", message });
       }
     } finally {
+      watchlistRequest.current = false;
       setWatchlistLoading(false);
     }
   };

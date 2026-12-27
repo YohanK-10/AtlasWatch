@@ -7,6 +7,7 @@ import { useAuth } from "@/components/AuthProvider";
 import Logo from "@/components/Logo";
 import SearchIcon from "@/components/SearchIcon";
 import { logout } from "@/lib/api";
+import { MAX_SEARCH_LENGTH } from "@/lib/types";
 
 const PUBLIC_NAV_LINKS = [
   { href: "/homepage", label: "Home" },
@@ -70,6 +71,7 @@ export default function Navbar() {
       <input
         type="text"
         value={query}
+        maxLength={MAX_SEARCH_LENGTH}
         onChange={(event) => setQuery(event.target.value)}
         placeholder="Search for a film"
         aria-label="Search for a film"
