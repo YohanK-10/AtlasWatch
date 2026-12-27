@@ -270,6 +270,14 @@ button:disabled {
   background: var(--chip);
 }
 
+/* A text link with a 44px area to tap. The margin cancels the padding, so the text stays put. */
+
+.tap-link {
+  display: inline-block;
+  margin: -0.75rem -0.375rem;
+  padding: 0.75rem 0.375rem;
+}
+
 /* Fields */
 
 .field-input,
@@ -293,7 +301,6 @@ button:disabled {
   appearance: none;
   border-radius: 999px;
   padding: 0.65rem 2.75rem 0.65rem 1.1rem;
-  font-size: 0.9375rem;
   font-weight: 500;
   background: #fff
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%230d0d0d' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E")
@@ -495,6 +502,11 @@ button:disabled {
 }
 
 @media (min-width: 640px) {
+  /* Smaller only here: iPhones zoom in on fields with text under 16px. */
+  .field-select {
+    font-size: 0.9375rem;
+  }
+
   .app-page {
     padding-inline: 2.25rem;
   }

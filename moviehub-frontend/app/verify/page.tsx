@@ -93,7 +93,7 @@ export default function Verify() { // 🔑 keep the name Pascal-cased
             )}
 
             <p className="mt-6 text-center">
-                <Link href="/register" className="text-muted transition-colors hover:text-ink">
+                <Link href="/register" className="tap-link text-muted transition-colors hover:text-ink">
                     Back to sign up
                 </Link>
             </p>

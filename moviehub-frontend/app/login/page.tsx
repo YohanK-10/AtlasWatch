@@ -58,7 +58,7 @@ export default function LoginPage() {
       subtitle={
         <>
           New here?{" "}
-          <Link href="/register" className="font-medium text-ink">
+          <Link href="/register" className="tap-link font-medium text-ink">
             Create an account
           </Link>
         </>
@@ -92,7 +92,7 @@ export default function LoginPage() {
         </button>
       </form>
       <p className="mt-6 text-center">
-        <Link href="/password-reset" className="text-muted transition-colors hover:text-ink">
+        <Link href="/password-reset" className="tap-link text-muted transition-colors hover:text-ink">
           Forgot password?
         </Link>
       </p>

@@ -75,7 +75,7 @@ export default function Navbar() {
         onChange={(event) => setQuery(event.target.value)}
         placeholder="Search for a film"
         aria-label="Search for a film"
-        className="text-[0.9375rem]"
+        className="text-base md:text-[0.9375rem]"
       />
     </form>
   );

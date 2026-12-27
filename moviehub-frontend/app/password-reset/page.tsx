@@ -193,7 +193,7 @@ export default function PasswordResetPage() {
       {error && <p role="alert" className="mt-4 text-center text-sm text-danger">{error}</p>}
 
       <p className="mt-6 text-center">
-        <Link href="/login" className="text-muted transition-colors hover:text-ink">
+        <Link href="/login" className="tap-link text-muted transition-colors hover:text-ink">
           Back to log in
         </Link>
       </p>

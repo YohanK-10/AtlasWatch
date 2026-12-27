@@ -45,7 +45,7 @@ export default function Footer() {
 
         <p className="mt-20 text-sm leading-6 text-muted">
           Film data and images come from{" "}
-          <a className="underline underline-offset-2 hover:text-ink" href="https://www.themoviedb.org" rel="noreferrer" target="_blank">
+          <a className="tap-link underline underline-offset-2 hover:text-ink" href="https://www.themoviedb.org" rel="noreferrer" target="_blank">
             TMDB
           </a>
           . This product uses the TMDB API but is not endorsed or certified by TMDB.

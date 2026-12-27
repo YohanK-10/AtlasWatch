@@ -88,7 +88,7 @@ export default function Register() {
       subtitle={
         <>
           Already have one?{" "}
-          <Link href="/login" className="font-medium text-ink">
+          <Link href="/login" className="tap-link font-medium text-ink">
             Log in
           </Link>
         </>

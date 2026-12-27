@@ -803,7 +803,7 @@ export default function PickForMePage() {
                       {!isAuthenticated && (
                         <>
                           {" "}
-                          <Link href="/login" className="text-ink underline underline-offset-2">
+                          <Link href="/login" className="tap-link text-ink underline underline-offset-2">
                             Log in
                           </Link>{" "}
                           to include your own ratings and watchlist.
