@@ -16,7 +16,6 @@ import org.mockito.Spy;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.cache.CacheManager;
 import org.springframework.cache.concurrent.ConcurrentMapCacheManager;
-import org.springframework.data.domain.Pageable;
 
 import java.time.LocalDateTime;
 import java.util.*;
@@ -72,12 +71,14 @@ class RecommendationEvaluationTest {
         CacheManager cacheManager = new ConcurrentMapCacheManager(
                 "recommendations", "coldStartRecommendations", "userProfiles");
         ContentSimilarityService contentSimilarityService = new ContentSimilarityService();
+        RecommendationCatalog recommendationCatalog = new RecommendationCatalog(
+                movieRepository, movieGenreRepository, movieKeywordRepository, scorer, contentSimilarityService);
         CandidateRetriever candidateRetriever = new CandidateRetriever(
-                movieGenreRepository, movieKeywordRepository, movieRepository, scorer, contentSimilarityService);
+                recommendationCatalog, scorer, contentSimilarityService);
         recommendationService = new RecommendationService(
-                watchlistRepository, reviewRepository, movieGenreRepository, movieKeywordRepository, movieRepository,
+                watchlistRepository, reviewRepository, movieRepository,
                 recommendationImpressionRepository, catalogIngestionService, userTasteProfileService,
-                scorer, reasonBuilder, candidateRetriever, new RecommendationCatalog(movieRepository, movieGenreRepository, movieKeywordRepository),
+                scorer, reasonBuilder, candidateRetriever, recommendationCatalog,
                 collaborativeSimilarityService,
                 cacheManager, new SimpleMeterRegistry());
 
@@ -85,7 +86,6 @@ class RecommendationEvaluationTest {
         createCatalog();
         createUsers();
         configureMocks();
-        lenient().when(movieKeywordRepository.findByMovieIdInWithKeyword(anyCollection())).thenReturn(List.of());
         lenient().when(collaborativeSimilarityService.scoreCandidates(anyList())).thenReturn(Map.of());
     }
 
@@ -422,15 +422,7 @@ class RecommendationEvaluationTest {
         lenient().when(watchlistRepository.findMovieIdsByUserIdAndStatus(anyLong(), eq(WatchListStatus.WATCHED)))
                 .thenAnswer(inv -> watchedIdsByUserId.getOrDefault(inv.<Long>getArgument(0), List.of()));
 
-        // ── genre lookup (universal) ──
-        lenient().when(movieGenreRepository.findByMovieIdInWithGenre(anyCollection())).thenAnswer(inv -> {
-            Collection<Long> movieIds = inv.getArgument(0);
-            return allMovieGenres.stream()
-                    .filter(mg -> movieIds.contains(mg.getMovie().getId()))
-                    .toList();
-        });
-
-        // Without this the mood filter sees no genres, so no film can match by genre.
+        // ── the catalog, read once and then used from memory ──
         lenient().when(movieGenreRepository.findGenreLabels(anyCollection())).thenAnswer(inv -> {
             Collection<Long> movieIds = inv.getArgument(0);
             return allMovieGenres.stream()
@@ -439,44 +431,7 @@ class RecommendationEvaluationTest {
                     .toList();
         });
 
-        // ── candidate retrieval channels ──
-        List<Movie> byPopularity = catalog.stream()
-                .sorted(Comparator.comparingDouble(Movie::getPopularity).reversed()).toList();
-        List<Movie> byRating = catalog.stream()
-                .sorted(Comparator.comparingDouble(Movie::getMovieRating).reversed()).toList();
-
-        lenient().when(movieGenreRepository.findDistinctRecommendationReadyMoviesByGenreNames(
-                anyCollection(), anyDouble(), any(Pageable.class))).thenReturn(catalog);
-        lenient().when(movieGenreRepository.findDistinctRecommendationReadyMoviesByGenreNamesExcluding(
-                anyCollection(), anyDouble(), anyCollection(), any(Pageable.class))).thenAnswer(inv -> {
-            Collection<Long> excluded = inv.getArgument(2);
-            return catalog.stream().filter(m -> !excluded.contains(m.getId())).toList();
-        });
-
-        lenient().when(movieRepository.findRecommendationReadyPopularMovies(anyDouble(), any(Pageable.class)))
-                .thenReturn(byPopularity);
-        lenient().when(movieRepository.findRecommendationReadyPopularMoviesExcluding(
-                anyDouble(), anyCollection(), any(Pageable.class))).thenAnswer(inv -> {
-            Collection<Long> excluded = inv.getArgument(1);
-            return byPopularity.stream().filter(m -> !excluded.contains(m.getId())).toList();
-        });
-
-        lenient().when(movieRepository.findRecommendationReadyTopRatedMovies(
-                        anyDouble(), anyDouble(), anyDouble(), any(Pageable.class)))
-                .thenReturn(byRating);
-        lenient().when(movieRepository.findRecommendationReadyTopRatedMoviesExcluding(
-                anyDouble(), anyDouble(), anyDouble(), anyCollection(), any(Pageable.class))).thenAnswer(inv -> {
-            Collection<Long> excluded = inv.getArgument(3);
-            return byRating.stream().filter(m -> !excluded.contains(m.getId())).toList();
-        });
-
         lenient().when(movieRepository.findRecommendationReadyMovies(anyDouble())).thenReturn(catalog);
-        lenient().when(movieRepository.findRecommendationReadyMoviesExcluding(anyDouble(), anyCollection()))
-                .thenAnswer(inv -> {
-                    Collection<Long> excluded = inv.getArgument(1);
-                    return catalog.stream().filter(m -> !excluded.contains(m.getId())).toList();
-                });
-
         // ── impressions (none) ──
         lenient().when(recommendationImpressionRepository.findMovieIdsWithAtLeastImpressionsSince(
                 anyLong(), any(LocalDateTime.class), anyLong())).thenReturn(List.of());

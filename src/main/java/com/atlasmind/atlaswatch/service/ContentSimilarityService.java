@@ -4,6 +4,7 @@ import com.atlasmind.atlaswatch.models.Movie;
 import org.springframework.stereotype.Component;
 
 import java.util.*;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 @Component
@@ -21,6 +22,16 @@ class ContentSimilarityService {
             List<Movie> candidateMovies,
             Map<Long, List<String>> keywordsByMovieId
     ) {
+        return rankCandidates(seedMovies, candidateMovies, movie -> tokenizeContent(
+                movie.getOverview(), keywordsByMovieId.getOrDefault(movie.getId(), List.of())));
+    }
+
+    /** For callers that already know each film's words, which take long to work out for a whole catalog. */
+    List<PreparedCandidate> rankCandidates(
+            List<Movie> seedMovies,
+            List<Movie> candidateMovies,
+            Function<Movie, List<String>> wordsOf
+    ) {
         if (seedMovies == null || seedMovies.isEmpty() || candidateMovies == null || candidateMovies.isEmpty()) {
             return List.of();
         }
@@ -34,7 +45,7 @@ class ContentSimilarityService {
         for (Movie seedMovie : seedMovies) {
             tokensByMovieId.put(
                     seedMovie.getId(),
-                    tokenizeContent(seedMovie.getOverview(), keywordsByMovieId.getOrDefault(seedMovie.getId(), List.of()))
+                    wordsOf.apply(seedMovie)
             );
         }
         for (Movie candidateMovie : candidateMovies) {
@@ -42,10 +53,7 @@ class ContentSimilarityService {
                 continue;
             }
 
-            List<String> tokens = tokenizeContent(
-                    candidateMovie.getOverview(),
-                    keywordsByMovieId.getOrDefault(candidateMovie.getId(), List.of())
-            );
+            List<String> tokens = wordsOf.apply(candidateMovie);
             if (!tokens.isEmpty()) {
                 tokensByMovieId.put(candidateMovie.getId(), tokens);
             }
@@ -197,7 +205,7 @@ class ContentSimilarityService {
         return Math.max(0.0, Math.min(1.0, similarity));
     }
 
-    private List<String> tokenizeContent(String text, List<String> keywords) {
+    List<String> tokenizeContent(String text, List<String> keywords) {
         List<String> tokens = new ArrayList<>();
         if (text != null && !text.isBlank()) {
             tokens.addAll(Arrays.stream(text.toLowerCase(Locale.ROOT).split("[^a-z0-9]+"))

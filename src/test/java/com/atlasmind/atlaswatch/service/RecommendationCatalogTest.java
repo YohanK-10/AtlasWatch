@@ -7,6 +7,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import com.atlasmind.atlaswatch.config.RecommendationScoringProperties;
 import com.atlasmind.atlaswatch.models.Movie;
 import com.atlasmind.atlaswatch.repository.MovieGenreRepository;
 import com.atlasmind.atlaswatch.repository.MovieKeywordRepository;
@@ -26,7 +27,8 @@ class RecommendationCatalogTest {
 
     private final MovieRepository movies = mock(MovieRepository.class);
     private final RecommendationCatalog catalog = new RecommendationCatalog(
-            movies, mock(MovieGenreRepository.class), mock(MovieKeywordRepository.class));
+            movies, mock(MovieGenreRepository.class), mock(MovieKeywordRepository.class),
+            new RecommendationScorer(new RecommendationScoringProperties()), new ContentSimilarityService());
     private final Movie first = TestFixtures.movie(1L, 101, "First");
     private final Movie second = TestFixtures.movie(2L, 102, "Second");
 
@@ -38,7 +40,7 @@ class RecommendationCatalogTest {
         });
         ExecutorService pool = Executors.newFixedThreadPool(20);
         try {
-            Callable<Integer> visit = () -> catalog.films().size();
+            Callable<Integer> visit = () -> catalog.films().all().size();
             for (Future<Integer> size : pool.invokeAll(Collections.nCopies(20, visit))) {
                 assertEquals(1, size.get());
             }
@@ -62,12 +64,12 @@ class RecommendationCatalogTest {
 
         ExecutorService other = Executors.newSingleThreadExecutor();
         try {
-            Future<Integer> loader = other.submit(() -> catalog.films().size());
+            Future<Integer> loader = other.submit(() -> catalog.films().all().size());
             reloading.await(5, TimeUnit.SECONDS);
-            assertEquals(1, catalog.films().size());
+            assertEquals(1, catalog.films().all().size());
             finish.countDown();
             assertEquals(2, loader.get(5, TimeUnit.SECONDS));
-            assertEquals(2, catalog.films().size());
+            assertEquals(2, catalog.films().all().size());
         } finally {
             finish.countDown();
             other.shutdownNow();

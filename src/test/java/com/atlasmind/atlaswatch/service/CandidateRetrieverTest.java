@@ -14,7 +14,6 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -23,19 +22,8 @@ class CandidateRetrieverTest {
 
     @Test
     void collaborativeScoresAddAnAuthenticatedCandidateChannel() {
-        MovieGenreRepository movieGenreRepository = mock(MovieGenreRepository.class);
-        MovieKeywordRepository movieKeywordRepository = mock(MovieKeywordRepository.class);
-        MovieRepository movieRepository = mock(MovieRepository.class);
         Movie collaborativeMovie = TestFixtures.movie(40L, 400, "Behavioral match");
-        when(movieRepository.findByTmdbIdIn(any())).thenReturn(List.of(collaborativeMovie));
-        when(movieRepository.findRecommendationReadyPopularMoviesExcluding(anyDouble(), any(), any())).thenReturn(List.of());
-        when(movieRepository.findRecommendationReadyTopRatedMoviesExcluding(
-                anyDouble(), anyDouble(), anyDouble(), any(), any())).thenReturn(List.of());
-        when(movieRepository.findRecommendationReadyMoviesExcluding(anyDouble(), any())).thenReturn(List.of());
-
-        CandidateRetriever retriever = new CandidateRetriever(
-                movieGenreRepository, movieKeywordRepository, movieRepository,
-                new RecommendationScorer(new RecommendationScoringProperties()), new ContentSimilarityService());
+        CandidateRetriever retriever = retrieverFor(List.of(collaborativeMovie));
         RecommendationContext context = new RecommendationContext(
                 1L, Map.of(), Set.of(), Set.of(), Set.of(), Set.of(), UserTasteProfile.empty(), List.of(),
                 Map.of(400, 1.0), "stable", false, true);
@@ -48,10 +36,6 @@ class CandidateRetrieverTest {
 
     @Test
     void differentRefreshTokensProduceDifferentCandidateSamples() {
-        MovieGenreRepository movieGenreRepository = mock(MovieGenreRepository.class);
-        MovieKeywordRepository movieKeywordRepository = mock(MovieKeywordRepository.class);
-        MovieRepository movieRepository = mock(MovieRepository.class);
-
         List<Movie> popularCandidates = IntStream.rangeClosed(1, 60)
                 .mapToObj(index -> {
                     Movie movie = TestFixtures.movie((long) index, 5000 + index, "Popular " + index);
@@ -60,21 +44,7 @@ class CandidateRetrieverTest {
                 })
                 .toList();
 
-        when(movieRepository.findRecommendationReadyPopularMovies(anyDouble(), any()))
-                .thenReturn(popularCandidates);
-        when(movieRepository.findRecommendationReadyTopRatedMovies(
-                anyDouble(), anyDouble(), anyDouble(), any()))
-                .thenReturn(List.of());
-        when(movieKeywordRepository.findByMovieIdInWithKeyword(any()))
-                .thenReturn(List.of());
-
-        CandidateRetriever candidateRetriever = new CandidateRetriever(
-                movieGenreRepository,
-                movieKeywordRepository,
-                movieRepository,
-                new RecommendationScorer(new RecommendationScoringProperties()),
-                new ContentSimilarityService()
-        );
+        CandidateRetriever candidateRetriever = retrieverFor(popularCandidates);
 
         RecommendationContext firstContext = RecommendationContext.createColdStart(
                 UserTasteProfile.empty(),
@@ -99,5 +69,16 @@ class CandidateRetrieverTest {
                 .toList();
 
         assertNotEquals(firstIds, secondIds);
+    }
+
+    private static CandidateRetriever retrieverFor(List<Movie> films) {
+        MovieRepository movieRepository = mock(MovieRepository.class);
+        when(movieRepository.findRecommendationReadyMovies(anyDouble())).thenReturn(films);
+        RecommendationScorer scorer = new RecommendationScorer(new RecommendationScoringProperties());
+        ContentSimilarityService contentSimilarity = new ContentSimilarityService();
+        return new CandidateRetriever(
+                new RecommendationCatalog(movieRepository, mock(MovieGenreRepository.class),
+                        mock(MovieKeywordRepository.class), scorer, contentSimilarity),
+                scorer, contentSimilarity);
     }
 }
