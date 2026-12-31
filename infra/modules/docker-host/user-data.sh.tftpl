@@ -1,0 +1,83 @@
+#!/bin/bash
+# First start of the server. The parts any Ubuntu server needs are in
+# deploy/bootstrap.sh. Only the AWS parts are here.
+set -euxo pipefail
+export HOME=/root DEBIAN_FRONTEND=noninteractive
+
+apt-get update
+apt-get install -y git curl
+git clone "${repository_url}" "${app_dir}"
+"${app_dir}/deploy/bootstrap.sh"
+
+snap install aws-cli --classic
+
+cat > /etc/app-aws.env <<'ENV'
+AWS_DEFAULT_REGION=${region}
+APP_DIR=${app_dir}
+SETTINGS_PARAMETER=${settings_parameter}
+BACKUP_BUCKET=${backup_bucket}
+HEALTH_URL=${health_url}
+METRIC_NAMESPACE=${metric_namespace}
+ENV
+
+# Copies the settings from Parameter Store to where Docker Compose reads them.
+cat > /usr/local/bin/app-settings <<'SCRIPT'
+#!/bin/bash
+set -euo pipefail
+set -a; . /etc/app-aws.env; set +a
+umask 077
+/snap/bin/aws ssm get-parameter --name "$SETTINGS_PARAMETER" --with-decryption \
+  --query Parameter.Value --output text > "$APP_DIR/deploy/.env.new"
+mv "$APP_DIR/deploy/.env.new" "$APP_DIR/deploy/.env"
+SCRIPT
+
+cat > /usr/local/bin/app-backup <<'SCRIPT'
+#!/bin/bash
+set -euo pipefail
+set -a; . /etc/app-aws.env; set +a
+"$APP_DIR/deploy/backup.sh"
+newest=$(ls -1t "$APP_DIR"/backups/*.sql.gz | head -n 1)
+/snap/bin/aws s3 cp --only-show-errors "$newest" "s3://$BACKUP_BUCKET/"
+SCRIPT
+
+# Asks for the public address, so it also notices DNS and certificate faults.
+cat > /usr/local/bin/app-health <<'SCRIPT'
+#!/bin/bash
+set -euo pipefail
+set -a; . /etc/app-aws.env; set +a
+up=0
+if curl --fail --silent --max-time 20 --output /dev/null "$HEALTH_URL"; then up=1; fi
+token=$(curl -sf -X PUT -H "X-aws-ec2-metadata-token-ttl-seconds: 60" http://169.254.169.254/latest/api/token)
+id=$(curl -sf -H "X-aws-ec2-metadata-token: $token" http://169.254.169.254/latest/meta-data/instance-id)
+/snap/bin/aws cloudwatch put-metric-data --namespace "$METRIC_NAMESPACE" \
+  --metric-name SiteUp --value "$up" --dimensions "InstanceId=$id"
+SCRIPT
+chmod 755 /usr/local/bin/app-settings /usr/local/bin/app-backup /usr/local/bin/app-health
+
+cat > /etc/cron.d/app <<'CRON'
+* * * * * root /usr/local/bin/app-health >/dev/null 2>&1
+0 4 * * * root /usr/local/bin/app-backup 2>&1 | logger -t app-backup
+CRON
+
+curl -fsSo /tmp/cwagent.deb "https://amazoncloudwatch-agent-${region}.s3.${region}.amazonaws.com/ubuntu/amd64/latest/amazon-cloudwatch-agent.deb"
+dpkg -i /tmp/cwagent.deb
+rm /tmp/cwagent.deb
+cat > /opt/aws/amazon-cloudwatch-agent/etc/app.json <<'JSON'
+{
+  "agent": { "metrics_collection_interval": 60 },
+  "metrics": {
+    "namespace": "${metric_namespace}",
+    "append_dimensions": { "InstanceId": "$${aws:InstanceId}" },
+    "aggregation_dimensions": [["InstanceId"]],
+    "metrics_collected": {
+      "mem": { "measurement": ["mem_used_percent"] },
+      "swap": { "measurement": ["swap_used_percent"] },
+      "disk": { "measurement": ["disk_used_percent"], "resources": ["/"], "drop_device": true }
+    }
+  }
+}
+JSON
+/opt/aws/amazon-cloudwatch-agent/bin/amazon-cloudwatch-agent-ctl \
+  -a fetch-config -m ec2 -s -c file:/opt/aws/amazon-cloudwatch-agent/etc/app.json
+
+echo "Server is ready for its first release."

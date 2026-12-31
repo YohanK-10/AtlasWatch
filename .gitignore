@@ -66,3 +66,11 @@ docs/create_atlaswatch_handoff_doc.py
 
 # Server database copies
 backups/
+
+# Terraform: state and personal values stay on this computer
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfplan
+deploy/.release

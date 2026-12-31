@@ -16,5 +16,6 @@ docker compose --env-file deploy/.env -f docker-compose.yml -f docker-compose.pr
   exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > "$target.part"
 gzip "$target.part"
 mv "$target.part.gz" "$target.gz"
+# shellcheck disable=SC2012 # the names are ours and have no odd characters
 ls -1t backups/atlaswatch-*.sql.gz | tail -n +15 | xargs -r rm --
 echo "Saved $target.gz"

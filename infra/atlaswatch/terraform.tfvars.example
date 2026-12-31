@@ -1,0 +1,3 @@
+# Copy to terraform.tfvars, which Git ignores.
+site_domain = "atlaswatch.example.com"
+alert_email = "you@example.com"

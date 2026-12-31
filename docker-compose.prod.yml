@@ -24,7 +24,7 @@ services:
       ATLASWATCH_ALLOWED_ORIGIN_PATTERNS: https://${SITE_DOMAIN:?set SITE_DOMAIN in deploy/.env}
       # Caddy ends HTTPS. This lets the API see that the visitor used it.
       SERVER_FORWARD_HEADERS_STRATEGY: framework
-      JAVA_TOOL_OPTIONS: -Xmx768m
+      JAVA_TOOL_OPTIONS: ${BACKEND_JAVA_OPTIONS:--Xmx768m}
 
   frontend:
     build:

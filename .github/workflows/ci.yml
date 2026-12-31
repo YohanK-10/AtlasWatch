@@ -98,3 +98,37 @@ jobs:
         run: npm run build
         env:
           NEXT_PUBLIC_API_URL: http://localhost:8080
+
+  infrastructure-check:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check the deploy scripts
+        run: |
+          shellcheck deploy/*.sh
+          deploy/release.test.sh
+
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "1.17.3"
+
+      - name: Check and test the Terraform files
+        run: |
+          terraform fmt -check -recursive infra
+          terraform -chdir=infra/atlaswatch init -backend=false
+          terraform -chdir=infra/atlaswatch validate
+          terraform -chdir=infra/atlaswatch test
+
+  # Skipped until the AWS_DEPLOY_ROLE_ARN variable exists. See infra/README.md.
+  deploy:
+    needs: [backend-test, frontend-check, infrastructure-check]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AWS_DEPLOY_ROLE_ARN != ''
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: ./.github/workflows/deploy.yml
