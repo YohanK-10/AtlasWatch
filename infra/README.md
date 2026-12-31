@@ -68,3 +68,17 @@ The free plan ends after six months, or earlier when the credits run out. AWS th
 7. Download anything you need from S3, then run `terraform destroy`. Empty the bucket first.
 
 Only the CloudWatch alarms and the nightly S3 copy stay behind, so set up replacements.
+
+## Cost
+
+Frankfurt list prices on 31 December 2026, before tax: a `t3.small` server is about $17.50 a month, its public address $3.65 and its 30 GB disk $2.86, so about **$24 a month**. The metrics and alarms stay within CloudWatch's free amounts. If the server is busier than a fifth of its CPU on average over a day, AWS adds $0.05 per extra CPU hour, and an alarm reports it.
+
+## How it was checked
+
+- `terraform validate`, and the tests in `atlaswatch/tests`, which use made-up AWS answers.
+- `terraform apply` against [Moto](https://github.com/getmoto/moto), a pretend AWS. The budget was left out, because Moto doesn't support its email part.
+- `deploy/bootstrap.sh`, twice, in an Ubuntu 24.04 container. Starting services and turning on swap were faked.
+- `deploy/release.sh` with real containers: a good release, then a broken one that went back by itself. Downloading the published images was skipped, because none exist yet.
+- The containers inside a shared limit of 1.5 GB and two CPU cores, about what a 2 GB server leaves for them: no memory pressure and no failed requests with 300 visitors at once. Most pages took 0.1 seconds or less with 50 visitors, and up to several seconds with 300, because the CPU was full.
+
+Not checked: a real AWS account, whether the free plan allows Systems Manager, the GitHub workflow from start to end, and filling an empty database on a small server.
