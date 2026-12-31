@@ -2,3 +2,7 @@
 *.cmd text eol=crlf
 *.sh text eol=lf
 deploy/Caddyfile text eol=lf
+# These run on Linux, also when Terraform is started from Windows.
+*.tftpl text eol=lf
+*.tf text eol=lf
+*.hcl text eol=lf

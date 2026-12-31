@@ -17,6 +17,8 @@ services:
     command: ["redis-server", "--port", "${REDIS_PORT}", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
 
   backend:
+    # GitHub publishes one image per commit. "local" means built on this machine.
+    image: ghcr.io/yohank-10/atlaswatch-backend:${RELEASE:-local}
     container_name: !reset null
     ports: !reset []
     environment:
@@ -27,6 +29,7 @@ services:
       JAVA_TOOL_OPTIONS: ${BACKEND_JAVA_OPTIONS:--Xmx768m}
 
   frontend:
+    image: ghcr.io/yohank-10/atlaswatch-frontend:${RELEASE:-local}
     build:
       args:
         NEXT_PUBLIC_API_URL: https://${SITE_DOMAIN}
