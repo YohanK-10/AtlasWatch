@@ -214,7 +214,7 @@ The frontend runs on [http://localhost:3000](http://localhost:3000).
 
 ## Putting it online
 
-`docker-compose.prod.yml` turns the local setup into a public one for a single Linux server with Docker and about 4 GB of memory. Only Caddy is reachable from outside. It gets the HTTPS certificate and serves the site and the API on one hostname, which the login cookies need.
+`docker-compose.prod.yml` turns the local setup into a public one for a single Linux server with Docker. It runs on 2 GB of memory when the images are built elsewhere. Building them on the server needs about 4 GB. Only Caddy is reachable from outside. It gets the HTTPS certificate and serves the site and the API on one hostname, which the login cookies need.
 
 1. Point your domain at the server and open ports 80 and 443.
 2. Clone the repository on the server. Create the two JWT key files with the commands in `.env.example`.
@@ -227,6 +227,8 @@ docker compose --env-file deploy/.env -f docker-compose.yml -f docker-compose.pr
 
 5. Follow the [deployment checklist](docs/operations/deployment-verification.md).
 6. Run `deploy/backup.sh` daily with cron, and copy the backups off the server. The script explains how to restore one.
+
+To do this on AWS with Terraform and automatic releases from GitHub, see [the AWS setup](infra/README.md).
 
 ## Verification flows
 

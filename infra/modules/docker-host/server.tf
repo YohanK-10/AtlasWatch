@@ -46,12 +46,14 @@ resource "aws_instance" "this" {
     http_put_response_hop_limit = 1
   }
 
-  # "standard" slows the server down when its CPU allowance runs out.
-  # "unlimited" would spend credits instead.
+  # A new t3 server starts with no saved-up CPU time. With "standard" it would
+  # run at a fifth of its speed during setup and the first release. "unlimited"
+  # costs extra only when the average over a day is above that fifth. An alarm
+  # reports it.
   dynamic "credit_specification" {
     for_each = startswith(var.instance_type, "t") ? [1] : []
     content {
-      cpu_credits = "standard"
+      cpu_credits = "unlimited"
     }
   }
 

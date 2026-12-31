@@ -14,7 +14,7 @@ services:
     container_name: !reset null
     ports: !reset []
     # Redis holds only caches, so it may drop old entries when full.
-    command: ["redis-server", "--port", "${REDIS_PORT}", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    command: ["redis-server", "--port", "${REDIS_PORT}", "--maxmemory", "${REDIS_MAX_MEMORY:-256mb}", "--maxmemory-policy", "allkeys-lru"]
 
   backend:
     # GitHub publishes one image per commit. "local" means built on this machine.
@@ -27,6 +27,9 @@ services:
       # Caddy ends HTTPS. This lets the API see that the visitor used it.
       SERVER_FORWARD_HEADERS_STRATEGY: framework
       JAVA_TOOL_OPTIONS: ${BACKEND_JAVA_OPTIONS:--Xmx768m}
+    healthcheck:
+      # A small cloud server starts more slowly than a laptop.
+      start_period: 120s
 
   frontend:
     image: ghcr.io/yohank-10/atlaswatch-frontend:${RELEASE:-local}

@@ -75,8 +75,8 @@ run "server_is_closed_and_protected" {
   }
 
   assert {
-    condition     = aws_instance.this.credit_specification[0].cpu_credits == "standard"
-    error_message = "A burst server must not spend extra credits on CPU."
+    condition     = aws_instance.this.credit_specification[0].cpu_credits == "unlimited" && contains(keys(aws_cloudwatch_metric_alarm.this), "cpu-costs-extra")
+    error_message = "A burst server needs full speed at the start, and an alarm for what that can cost."
   }
 
   assert {
@@ -97,7 +97,7 @@ run "fixed_size_server_has_no_burst_settings" {
   }
 
   assert {
-    condition     = length(aws_instance.this.credit_specification) == 0 && !contains(keys(aws_cloudwatch_metric_alarm.this), "cpu-allowance-low")
+    condition     = length(aws_instance.this.credit_specification) == 0 && !contains(keys(aws_cloudwatch_metric_alarm.this), "cpu-costs-extra")
     error_message = "CPU credits exist only on t servers."
   }
 }

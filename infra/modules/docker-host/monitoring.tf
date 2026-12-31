@@ -65,13 +65,13 @@ locals {
       }
     },
     startswith(var.instance_type, "t") ? {
-      cpu-allowance-low = {
-        description = "The burst CPU allowance is nearly gone, so the site will get slow."
+      cpu-costs-extra = {
+        description = "The server is so busy that AWS charges extra for CPU time."
         namespace   = "AWS/EC2"
-        metric      = "CPUCreditBalance"
-        statistic   = "Average"
-        comparison  = "LessThanThreshold"
-        threshold   = 30
+        metric      = "CPUSurplusCreditsCharged"
+        statistic   = "Maximum"
+        comparison  = "GreaterThanThreshold"
+        threshold   = 0
         periods     = 15
         missing     = "missing"
       }
