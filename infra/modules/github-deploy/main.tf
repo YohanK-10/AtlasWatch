@@ -17,7 +17,7 @@ resource "aws_iam_role" "deploy" {
       Condition = {
         StringEquals = {
           "${local.claims}:aud"           = "sts.amazonaws.com"
-          "${local.claims}:sub"           = "repo:${var.github_repository}:environment:${var.github_environment}"
+          "${local.claims}:sub"           = "repo:${coalesce(var.github_subject, var.github_repository)}:environment:${var.github_environment}"
           "${local.claims}:repository_id" = var.github_repository_id
           "${local.claims}:ref"           = "refs/heads/main"
         }

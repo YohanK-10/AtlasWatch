@@ -13,6 +13,12 @@ variable "github_repository_id" {
   type        = string
 }
 
+variable "github_subject" {
+  description = "How GitHub names the repository when it signs in. Repositories created after 15 July 2026 include id numbers: owner@owner-id/name@repository-id. Older ones use owner/name, the default."
+  type        = string
+  default     = null
+}
+
 variable "github_environment" {
   description = "GitHub environment the deploy job runs in."
   type        = string

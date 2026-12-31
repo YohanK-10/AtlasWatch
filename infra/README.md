@@ -15,7 +15,7 @@ Terraform files that put AtlasWatch on one AWS server, release it from GitHub, a
 
 A release goes: push to `main`, tests pass, GitHub builds the images, AWS tells the server to run `deploy/release.sh`, and the server starts them. If the new version is not healthy within five minutes, the previous one is started again. Database changes are not undone, so a copy is saved before each release.
 
-`modules/docker-host` is the server and `modules/github-deploy` is the release permission. Another app can use both: call them again with its own name and repository. It needs its own `deploy/bootstrap.sh` and `deploy/release.sh`. Two apps on one server would also have to share one Caddy, because only one program can use ports 80 and 443. That is not built.
+`modules/docker-host` is the server and `modules/github-deploy` is the release permission. Another app can use both: call them again with its own name and repository. [Relay](https://github.com/YohanK-10/Relay) has its own copy of both modules and its own scripts, so change both copies. With Relay in the same account, raise `monthly_budget_usd` to about 60, because the budget counts the whole account. Two apps on one server would also have to share one Caddy, because only one program can use ports 80 and 443. That is not built.
 
 ## First setup
 
